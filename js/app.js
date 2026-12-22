@@ -321,11 +321,12 @@ $('etsyOrdersSync').addEventListener('click',async event=>{
   const login = $('login');
   const layout = $('appLayout');
   let authenticated=false;
+  let authMode='login';
   try {
     const response = await fetch('/api/auth/status');
     const status = await response.json();
     authenticated=Boolean(status.authenticated);
-    if(status.setupRequired){$('authTitle').textContent='Créer le premier compte';$('authNameWrap').hidden=false;$('authName').required=true;$('authSubmit').textContent='Créer le compte';}
+    if(status.setupRequired){authMode='setup';$('authTitle').textContent='Créer le premier compte';$('authNameWrap').hidden=false;$('authName').required=true;$('authSubmit').textContent='Créer le compte';$('authRegister').hidden=true;}
   } catch {
     $('loginError').textContent = 'Impossible de joindre le serveur. Réessayez dans un instant.';
   }
@@ -344,8 +345,7 @@ $('etsyOrdersSync').addEventListener('click',async event=>{
     button.disabled = true;
     $('loginError').textContent = '';
     try {
-      const setup=$('authName').required;
-      const response = await fetch(setup?'/api/auth/setup':'/api/auth/login', {
+      const response = await fetch(authMode==='setup'?'/api/auth/setup':authMode==='register'?'/api/auth/register':'/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name:$('authName').value, email:$('authEmail').value, password:$('authPassword').value })
@@ -360,6 +360,7 @@ $('etsyOrdersSync').addEventListener('click',async event=>{
       button.disabled = false;
     }
   });
+  $('authRegister').addEventListener('click',()=>{authMode=authMode==='register'?'login':'register';const registering=authMode==='register';$('authNameWrap').hidden=!registering;$('authName').required=registering;$('authTitle').textContent=registering?'Créer un compte':'Connexion';$('authSubmit').textContent=registering?'Créer mon compte':'Se connecter';$('authRegister').textContent=registering?'J’ai déjà un compte':'Créer un compte';$('loginError').textContent='';});
 
   $('logoutBtn').addEventListener('click', async () => {
     await fetch('/api/auth/logout', { method: 'POST' });

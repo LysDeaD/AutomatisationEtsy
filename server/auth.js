@@ -70,5 +70,11 @@ export async function login(req, res) {
     setSession(req, res, result.rows[0].id); return res.json({ ok: true });
   } catch (error) { console.error("Login failed:", error.message); return res.status(503).json({ error: "Connexion indisponible" }); }
 }
+export async function registerAccount(req, res) {
+  const name=String(req.body?.name||"").trim(), email=String(req.body?.email||"").trim().toLowerCase(), password=String(req.body?.password||"");
+  if(!name||name.length>120||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||password.length<12||password.length>256) return res.status(400).json({error:"Indique un nom, un courriel valide et un mot de passe de 12 caractères minimum."});
+  try { const result=await pool.query("INSERT INTO user_accounts(email,display_name,password_hash) VALUES($1,$2,$3) RETURNING id",[email,name,await hashPassword(password)]); setSession(req,res,result.rows[0].id); return res.status(201).json({ok:true}); }
+  catch(error){ if(error.code==="23505")return res.status(409).json({error:"Un compte utilise déjà ce courriel."}); console.error("Account registration failed:",error.message); return res.status(503).json({error:"Création du compte impossible"}); }
+}
 export function logout(_req, res) { res.clearCookie(COOKIE_NAME, { httpOnly: true, sameSite: "strict", path: "/" }); return res.json({ ok: true }); }
 export function requireAuth(req, res, next) { const session = getSession(req); if (session) { req.user = { id: session.userId }; return next(); } return res.status(401).json({ error: "Authentication required" }); }
