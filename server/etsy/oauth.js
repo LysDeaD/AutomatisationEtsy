@@ -285,7 +285,23 @@ export async function syncShopReceipts(shopId) {
            sale_amount = EXCLUDED.sale_amount, updated_at = NOW()`,
         [shopId, String(receiptId), customer, status, total]
       );
+      for (const transaction of Array.isArray(receipt.transactions) ? receipt.transactions : []) {
+        if (transaction.transaction_id == null || transaction.listing_id == null) continue;
+        await client.query(
+          `INSERT INTO etsy_order_lines(shop_id, transaction_id, listing_id, quantity)
+           VALUES($1,$2,$3,$4)
+           ON CONFLICT(shop_id, transaction_id) DO UPDATE SET listing_id=EXCLUDED.listing_id, quantity=EXCLUDED.quantity, updated_at=NOW()`,
+          [shopId, String(transaction.transaction_id), String(transaction.listing_id), Math.max(0, Number(transaction.quantity) || 0)]
+        );
+      }
     }
+    await client.query(
+      `UPDATE products p SET sales_count=COALESCE(x.units,0), updated_at=NOW()
+       FROM (SELECT p2.id, COALESCE(SUM(l.quantity),0)::int AS units
+             FROM products p2 LEFT JOIN etsy_order_lines l ON l.shop_id=p2.shop_id AND l.listing_id=p2.etsy_listing_id
+             WHERE p2.shop_id=$1 GROUP BY p2.id) x
+       WHERE p.id=x.id`, [shopId]
+    );
     await client.query("COMMIT");
     return receipts.length;
   } catch (error) {
