@@ -4,7 +4,7 @@ import { pool } from "../db/index.js";
 const API_BASE = "https://api.etsy.com/v3";
 const AUTH_URL = "https://www.etsy.com/oauth/connect";
 const TOKEN_URL = `${API_BASE}/public/oauth/token`;
-const SCOPES = ["shops_r", "listings_r", "transactions_r"];
+const SCOPES = ["shops_r", "listings_r", "transactions_r", "transactions_w"];
 
 function config() {
   const { ETSY_KEYSTRING, ETSY_SHARED_SECRET, ETSY_REDIRECT_URI, ETSY_TOKEN_ENCRYPTION_KEY } = process.env;
@@ -32,14 +32,17 @@ export function decryptToken(value) {
   return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
 }
 
-async function etsyFetch(url, accessToken) {
+async function etsyFetch(url, accessToken, options = {}) {
   const { keystring, sharedSecret } = config();
   const response = await fetch(url, {
+    method: options.method || "GET",
     headers: {
       "x-api-key": `${keystring}:${sharedSecret}`,
       Authorization: `Bearer ${accessToken}`,
       Accept: "application/json",
+      ...(options.body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
     },
+    body: options.body,
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(`Etsy API returned ${response.status}: ${result.error || result.message || "request failed"}`);
@@ -278,21 +281,25 @@ export async function syncShopReceipts(shopId) {
       const status = receiptStatus(receipt.status);
       const customer = String(receipt.name || "Client Etsy").slice(0, 160);
       const total = listingPrice(receipt.grandtotal);
-      await client.query(
+      const savedOrder = await client.query(
         `INSERT INTO orders (shop_id, external_order_id, customer_label, status, sale_amount)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (shop_id, external_order_id)
-         DO UPDATE SET customer_label = EXCLUDED.customer_label, status = EXCLUDED.status,
-           sale_amount = EXCLUDED.sale_amount, updated_at = NOW()`,
+         DO UPDATE SET customer_label = EXCLUDED.customer_label,
+           status = CASE WHEN EXCLUDED.status = 'cancelled' THEN 'cancelled'
+                         WHEN orders.status IN ('supplier_paid','shipped','delivered') THEN orders.status
+           ELSE EXCLUDED.status END,
+           sale_amount = EXCLUDED.sale_amount, updated_at = NOW()
+         RETURNING id`,
         [shopId, String(receiptId), customer, status, total]
       );
       for (const transaction of Array.isArray(receipt.transactions) ? receipt.transactions : []) {
         if (transaction.transaction_id == null || transaction.listing_id == null) continue;
         await client.query(
-          `INSERT INTO etsy_order_lines(shop_id, transaction_id, listing_id, quantity)
-           VALUES($1,$2,$3,$4)
-           ON CONFLICT(shop_id, transaction_id) DO UPDATE SET listing_id=EXCLUDED.listing_id, quantity=EXCLUDED.quantity, updated_at=NOW()`,
-          [shopId, String(transaction.transaction_id), String(transaction.listing_id), Math.max(0, Number(transaction.quantity) || 0)]
+          `INSERT INTO etsy_order_lines(shop_id, transaction_id, listing_id, quantity, order_id)
+           VALUES($1,$2,$3,$4,$5)
+           ON CONFLICT(shop_id, transaction_id) DO UPDATE SET listing_id=EXCLUDED.listing_id, quantity=EXCLUDED.quantity, order_id=EXCLUDED.order_id, updated_at=NOW()`,
+          [shopId, String(transaction.transaction_id), String(transaction.listing_id), Math.max(0, Number(transaction.quantity) || 0), savedOrder.rows[0].id]
         );
       }
     }
@@ -311,6 +318,22 @@ export async function syncShopReceipts(shopId) {
   } finally {
     client.release();
   }
+}
+
+export async function createReceiptShipment(shopId, receiptId, carrierName, trackingCode) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id, c.scopes FROM shops s
+     JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  if (!connection.rows[0].scopes.includes("transactions_w")) {
+    throw new Error("Autorise transactions_w en reconnectant Etsy avant d’envoyer le suivi.");
+  }
+  const token = await validAccessToken(shopId);
+  const url = `${API_BASE}/application/shops/${connection.rows[0].external_shop_id}/receipts/${encodeURIComponent(receiptId)}/tracking`;
+  const body = new URLSearchParams({ carrier_name: carrierName, tracking_code: trackingCode });
+  return etsyFetch(url, token, { method: "POST", body });
 }
 
 export async function syncAllConnectedReceipts(ownerId) {

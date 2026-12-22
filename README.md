@@ -13,7 +13,7 @@ Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto'
 
 ## Neon schema
 
-Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, `007_user_integrations.sql`, `008_supplier_market_data.sql`, `009_etsy_sales_by_listing.sql`, then `010_etsy_views_audit.sql`.
+Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, `007_user_integrations.sql`, `008_supplier_market_data.sql`, `009_etsy_sales_by_listing.sql`, `010_etsy_views_audit.sql`, then `011_order_workflow.sql`.
 
 Migration `005_user_accounts.sql` creates the user-account table and adds an optional owner reference to shops. Existing shops remain unassigned until the account migration step assigns them. Do not remove the legacy admin login yet; multi-user login and ownership checks are introduced in following steps.
 
@@ -23,13 +23,15 @@ Migration `009_etsy_sales_by_listing.sql` stores Etsy receipt transaction quanti
 
 Migration `010_etsy_views_audit.sql` stores Etsy listing view totals and account events such as account creation, successful login, and logout. Run it before using the product view counts or the administration audit log.
 
+Migration `011_order_workflow.sql` stores supplier order references, carrier/tracking information, and the link between imported Etsy order lines and receipts. Run it before using the order workflow.
+
 ## Etsy connection and listing sync
 
 Register this exact callback URL in the Etsy Developer Portal:
 
 `https://automatisation-etsy.onrender.com/api/etsy/callback`
 
-Set `ETSY_KEYSTRING`, `ETSY_SHARED_SECRET`, and `ETSY_REDIRECT_URI` in Render. Generate `ETSY_TOKEN_ENCRYPTION_KEY` with Node.js using `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`. After authorizing Etsy, use **Synchroniser Etsy** to import active listings into Neon. The integration requests read-only shop and listing scopes. Etsy tokens are encrypted before storage.
+Set `ETSY_KEYSTRING`, `ETSY_SHARED_SECRET`, and `ETSY_REDIRECT_URI` in Render. Generate `ETSY_TOKEN_ENCRYPTION_KEY` with Node.js using `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`. After authorizing Etsy, use **Synchroniser Etsy** to import active listings into Neon. The integration requests shop/listing read scopes and transaction read/write scopes so it can import orders and submit tracking. Etsy tokens are encrypted before storage.
 
 ## Connected screen
 
@@ -41,7 +43,7 @@ Set `DATABASE_URL` to the Neon pooled connection string, `ADMIN_PASSWORD` to a u
 
 ## Etsy orders
 
-Order synchronization uses the Etsy `transactions_r` permission. If the current Etsy connection lacks it, click **Autoriser les commandes Etsy** and accept the additional read-only permission. Use **Synchroniser commandes** to import receipt ID, customer name when supplied, status, and total into Neon.
+Order synchronization uses the Etsy `transactions_r` permission. If the current Etsy connection lacks it, click **Autoriser les commandes Etsy** and accept the additional permission. Use **Synchroniser commandes** to import receipts and line items. The order page lets you record that you placed the supplier order manually, then submit the carrier and tracking code to Etsy. Etsy's `createReceiptShipment` endpoint requires `transactions_w` and Etsy approval for that endpoint; Etsy may return 403 even when the scope is granted. The API does not purchase AliExpress products or Etsy shipping labels. If the current connection lacks `transactions_w`, click **Autoriser l’expédition Etsy** and approve the renewed authorization.
 
 ## Supplier records
 

@@ -17,6 +17,7 @@ conc:[['mot','Mot-clé'],['avant','Ancien prix','number'],['prix','Prix actuel',
 const J=[],C=[];
 const now=()=>new Date().toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'}),log=(a,q='Vous')=>J.unshift([now(),q,a]);
 let view='overview',paused=false,pie='Profit',edit,chan={Discord:true,Telegram:false,Email:true},hooks={};
+let orderWorkflow=null;
 const cost=f=>+f.prix+ +f.port,fours=p=>D.four.filter(f=>f.produit==p.nom),actif=p=>fours(p).find(f=>f.nom==p.f)||fours(p)[0];
 const best=p=>fours(p).filter(f=>f.bloque=='Non').sort((a,b)=>cost(a)-cost(b))[0];
 const marge=(v,c)=>{const x=Object.values(fees),n=v-c-v*(x[0]+x[1]+x[3])/100-x[2]-x[4];return{n,pc:v?n/v*100:0}};
@@ -84,7 +85,7 @@ V.vocabulary=['Vocabulaire',()=>sec('Lexique du commerce en ligne')+table(['Term
 // Ajout d'une action de navigation et de raccourcis vers les ressources concernées.
 const oldProblems=problems;
 problems=()=>table(['Priorité','Problème détecté','Accès direct'],[...late().map(o=>row('warn',[badge('À traiter','warn'),`Commande #${o.num} — ${esc(o.produit)} : commande fournisseur non confirmée`,`${B('Ouvrir la commande','go','orders','primary')} ${external('https://www.aliexpress.com/','Ouvrir AliExpress (destination prévue)')}`])),...low().map(p=>row('warn',[badge('Marge faible','warn'),`${esc(p.nom)} : marge ${mg(p).pc.toFixed(1)} %`,B('Voir le fournisseur','go','suppliers','primary')])) ,...D.lit.filter(l=>l.suivi!='Remboursé').map(l=>row('bad',[badge('Litige','bad'),`Commande #${l.num} — ${esc(l.motif)}`,B('Traiter le litige','go','sav','primary')]))]);
-V.orders=['Commandes',()=>sec('Commandes synchronisées depuis Etsy')+table(['Commande','Produit','Client','Statut','Montant'],D.cmd.map(order=>row(order.statut==='Annulée'?'bad':'',[`#${esc(order.num)}`,esc(order.produit),esc(order.client),badge(order.statut,order.statut==='Livrée'?'ok':'warn'),eur(order.montant||0)])))];
+V.orders=['Commandes',()=>sec('Toutes les commandes Etsy')+`<p class="note">Marque la commande fournisseur après l’avoir passée manuellement. Quand elle est expédiée, ajoute son transporteur et son suivi pour les transmettre à Etsy.</p>`+table(['Commande','Articles','Qté','Client','Statut','Montant','Commande fournisseur','Suivi','Actions'],D.cmd.map(order=>{const state=order.statut;const action=state==='Reçue'?`<button class="btn small primary" data-a="supplierOrder" data-id="${order.id}">Commande fournisseur passée</button>`:state==='Commandée fournisseur'?`<button class="btn small primary" data-a="shipOrder" data-id="${order.id}">Ajouter le suivi et expédier</button>`:'';const tracking=order.trackingCode?`${esc(order.carrierName)} · ${esc(order.trackingCode)}`:'—';return row(state==='Annulée'?'bad':state==='Expédiée'?'ok':'',[`#${esc(order.num)}`,esc(order.produit),order.quantity||'—',esc(order.client),badge(state,state==='Expédiée'||state==='Livrée'?'ok':state==='Annulée'?'bad':'warn'),eur(order.montant||0),esc(order.supplierOrderReference||'—'),tracking,action])}))+`<dialog id="orderWorkflowDialog"><form id="orderWorkflowForm" method="dialog"><h2 id="orderWorkflowTitle"></h2><div id="orderWorkflowFields"></div><p id="orderWorkflowError" class="note" role="alert"></p><button class="btn primary" id="orderWorkflowSubmit" type="submit">Enregistrer</button> <button class="btn" type="button" data-a="closeOrderWorkflow">Annuler</button></form></dialog>`];
 // Navigation enrichie
 V.formulas=V.formulas;V.vocabulary=V.vocabulary;
 const navExtra=['addproduct','formulas','vocabulary'];
@@ -158,6 +159,14 @@ document.addEventListener('click',async e=>{const target=e.target.closest('[data
 if(b.id=='themeToggle')return theme(document.documentElement.dataset.theme=='dark'?'light':'dark');
 if(v){view=v;return draw()}
 if(!a)return;const[k,i]=(id||'').split(':');
+if(a==='closeOrderWorkflow'){$('orderWorkflowDialog')?.close();return}
+if(a==='supplierOrder'||a==='shipOrder'){
+  orderWorkflow={id:String(id),mode:a};
+  const supplier=a==='supplierOrder';
+  $('orderWorkflowTitle').textContent=supplier?'Confirmer la commande fournisseur':'Expédier la commande Etsy';
+  $('orderWorkflowFields').innerHTML=supplier?'<label>Référence ou numéro de commande fournisseur (facultatif)<br><input class="input-mini" name="reference" maxlength="200"></label><p class="note">Passe d’abord la commande sur le site du fournisseur. Cette application enregistre ici son suivi, mais ne paie ni ne commande sur AliExpress.</p>':'<label>Transporteur (code accepté par Etsy)<br><input class="input-mini" name="carrierName" required maxlength="100" list="etsyCarriers" placeholder="Ex. colissimo, fedex, 4px"></label><datalist id="etsyCarriers"><option value="colissimo"><option value="chronopost-france"><option value="fedex"><option value="ups"><option value="dhl"><option value="china-post"><option value="4px"></datalist><p><label>Numéro de suivi<br><input class="input-mini" name="trackingCode" required maxlength="200"></label></p><p class="note">Le suivi sera envoyé à Etsy. Etsy peut refuser l’opération si l’accès d’expédition n’est pas activé pour l’application.</p>';
+  $('orderWorkflowError').textContent='';$('orderWorkflowDialog').showModal();return;
+}
 if(a==='productDetail'){selectedProductIndex=Number(i);view='productDetail';draw();return}
 if(a==='saveAliSettings'||a==='deleteAliSettings'){
   try{const response=await fetch('/api/integrations/aliexpress',{method:a==='saveAliSettings'?'PUT':'DELETE',headers:{'Content-Type':'application/json'},body:a==='saveAliSettings'?JSON.stringify({appKey:$('aliAppKey').value,appSecret:$('aliAppSecret').value,accessToken:$('aliAccessToken').value}):undefined});const result=await response.json();if(!response.ok)throw Error(result.error||'Échec de la configuration');$('aliAppKey').value='';$('aliAppSecret').value='';$('aliAccessToken').value='';await loadAliSettings();alert(a==='saveAliSettings'?'Identifiants enregistrés et chiffrés pour ce compte.':'Configuration AliExpress supprimée.');}catch(error){alert(error.message)}return;
@@ -205,6 +214,23 @@ else if(a=='use'){
   const f=D.four.find(x=>x.id==id);if(f)D.prod.find(p=>p.nom==f.produit).f=f.nom;
 }
 draw()});
+document.addEventListener('submit',async event=>{
+  if(event.target.id!=='orderWorkflowForm')return;
+  event.preventDefault();
+  if(!orderWorkflow||!activeShopId)return;
+  const form=Object.fromEntries(new FormData(event.target));
+  const supplier=orderWorkflow.mode==='supplierOrder';
+  const submit=$('orderWorkflowSubmit');
+  submit.disabled=true;submit.textContent=supplier?'Enregistrement…':'Envoi à Etsy…';
+  try{
+    const response=await fetch(`/api/shops/${activeShopId}/orders/${orderWorkflow.id}/${supplier?'supplier':'ship'}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(supplier?{reference:form.reference}:{carrierName:form.carrierName,trackingCode:form.trackingCode})});
+    const result=await response.json();
+    if(!response.ok)throw Error(result.error||'Mise à jour de la commande impossible');
+    $('orderWorkflowDialog').close();orderWorkflow=null;await loadLiveOrders();draw();
+    if(!supplier)alert('Le transporteur et le numéro de suivi ont été envoyés à Etsy.');
+  }catch(error){$('orderWorkflowError').textContent=error.message}
+  finally{submit.disabled=false;submit.textContent='Enregistrer'}
+});
 draw();
 let liveShops=[];
 let activeShopId=null;
@@ -220,7 +246,7 @@ async function loadLiveOrders(){
   const response=await fetch(`/api/shops/${activeShopId}/orders`);
   const result=await response.json();
   if(!response.ok)throw new Error(result.error||'Chargement des commandes impossible');
-  D.cmd=result.map(order=>({id:Number(order.id),num:order.num,produit:order.produit,client:order.client,statut:order.statut,montant:Number(order.sale_amount),etsy:true}));
+  D.cmd=result.map(order=>({id:Number(order.id),num:order.num,produit:order.produit,quantity:Number(order.quantity)||0,client:order.client,statut:order.statut,montant:Number(order.sale_amount),supplierOrderReference:order.supplier_order_reference||'',carrierName:order.carrier_name||'',trackingCode:order.tracking_code||'',shippedAt:order.shipped_at,etsy:true}));
 }
 async function loadLiveSuppliers(){
   if(!activeShopId){D.four=[];return}
@@ -270,11 +296,12 @@ async function initializeEtsyStatus(){
   const result=await response.json();
   const connected=result.connected.length>0;
   const transactionScope=result.connected.some(shop=>shop.scopes?.includes('transactions_r'));
+  const transactionWriteScope=result.connected.some(shop=>shop.scopes?.includes('transactions_w'));
   $('etsyStatus').textContent=connected?`Etsy connecté : ${result.connected.map(shop=>shop.name).join(', ')}`:'Etsy non connecté';
   $('appSubtitle').textContent=connected?'Données issues des boutiques Etsy connectées':'Connecte une boutique Etsy pour charger ses données';
   $('etsySync').hidden=!connected;
   $('etsyOrdersSync').hidden=!transactionScope;
-  $('etsyConnect').textContent=connected&&!transactionScope?'Autoriser les commandes Etsy':connected?'Reconnecter Etsy':'Connecter Etsy';
+  $('etsyConnect').textContent=connected&&!transactionScope?'Autoriser les commandes Etsy':connected&&!transactionWriteScope?'Autoriser l’expédition Etsy':'Reconnecter Etsy';
 }
 $('etsyConnect').addEventListener('click',()=>location.assign('/api/etsy/connect'));
 $('etsySync').addEventListener('click',async event=>{

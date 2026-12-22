@@ -2,6 +2,7 @@ import { Router } from "express";
 import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
 import { decryptSecret } from "../secrets.js";
+import { createReceiptShipment } from "../etsy/oauth.js";
 
 const router = Router();
 router.param("shopId", async (req, res, next, shopId) => {
@@ -281,27 +282,57 @@ router.delete("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
 router.get("/shops/:shopId/orders", async (req, res) => {
   if (!asPositiveId(req.params.shopId)) return res.status(400).json({ error: "Invalid shop ID" });
   try {
-    const result = await pool.query(
+    res.json((await pool.query(
       `SELECT o.id, o.external_order_id AS num,
-              COALESCE(p.name, 'Commande Etsy') AS produit,
+              COALESCE(string_agg(DISTINCT p.name, ', '), 'Commande Etsy') AS produit,
+              COALESCE(SUM(l.quantity),0)::int AS quantity,
               COALESCE(o.customer_label, 'Client Etsy') AS client,
-              CASE o.status
-                WHEN 'received' THEN 'Reçue'
-                WHEN 'supplier_paid' THEN 'Payée fournisseur'
-                WHEN 'shipped' THEN 'Expédiée'
-                WHEN 'delivered' THEN 'Livrée'
-                WHEN 'cancelled' THEN 'Annulée'
-                ELSE o.status
-              END AS statut,
-              o.sale_amount, o.created_at
-       FROM orders o LEFT JOIN products p ON p.id = o.product_id
-       WHERE o.shop_id = $1 ORDER BY o.created_at DESC, o.id DESC`,
-      [req.params.shopId]
-    );
-    res.json(result.rows);
+              CASE o.status WHEN 'received' THEN 'Reçue' WHEN 'supplier_paid' THEN 'Commandée fournisseur'
+                WHEN 'shipped' THEN 'Expédiée' WHEN 'delivered' THEN 'Livrée' WHEN 'cancelled' THEN 'Annulée' ELSE o.status END AS statut,
+              o.sale_amount, o.supplier_order_reference, o.carrier_name, o.tracking_code, o.shipped_at, o.created_at
+       FROM orders o LEFT JOIN etsy_order_lines l ON l.order_id=o.id
+       LEFT JOIN products p ON p.shop_id=o.shop_id AND p.etsy_listing_id=l.listing_id
+       WHERE o.shop_id=$1 GROUP BY o.id ORDER BY o.created_at DESC,o.id DESC`, [req.params.shopId]
+    )).rows);
   } catch (error) {
     console.error("List orders failed:", error.message);
     res.status(500).json({ error: "Could not load orders" });
+  }
+});
+
+router.post("/shops/:shopId/orders/:orderId/supplier", async (req, res) => {
+  if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.orderId)) return res.status(400).json({ error: "Identifiant de commande invalide." });
+  const reference = String(req.body?.reference || "").trim();
+  if (reference.length > 200) return res.status(400).json({ error: "La référence fournisseur est trop longue." });
+  try {
+    const result = await pool.query(
+      `UPDATE orders SET status='supplier_paid', supplier_order_reference=$1, updated_at=NOW()
+       WHERE id=$2 AND shop_id=$3 AND status IN ('received','supplier_paid') RETURNING id`,
+      [reference || null, req.params.orderId, req.params.shopId]
+    );
+    if (!result.rowCount) return res.status(409).json({ error: "Commande introuvable ou déjà expédiée/annulée." });
+    res.json({ ok: true });
+  } catch (error) { console.error("Supplier order update failed:", error.message); res.status(500).json({ error: "Impossible d’enregistrer l’étape fournisseur." }); }
+});
+
+router.post("/shops/:shopId/orders/:orderId/ship", async (req, res) => {
+  if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.orderId)) return res.status(400).json({ error: "Identifiant de commande invalide." });
+  const carrierName = String(req.body?.carrierName || "").trim();
+  const trackingCode = String(req.body?.trackingCode || "").trim();
+  if (!carrierName || carrierName.length > 100 || !trackingCode || trackingCode.length > 200) return res.status(400).json({ error: "Indique le transporteur Etsy et un numéro de suivi." });
+  try {
+    const order = await pool.query("SELECT external_order_id,status FROM orders WHERE id=$1 AND shop_id=$2", [req.params.orderId, req.params.shopId]);
+    if (!order.rowCount) return res.status(404).json({ error: "Commande introuvable." });
+    if (!["received", "supplier_paid"].includes(order.rows[0].status)) return res.status(409).json({ error: "Cette commande est déjà expédiée ou annulée." });
+    await createReceiptShipment(req.params.shopId, order.rows[0].external_order_id, carrierName, trackingCode);
+    await pool.query(
+      `UPDATE orders SET status='shipped', carrier_name=$1, tracking_code=$2, shipped_at=NOW(), updated_at=NOW()
+       WHERE id=$3 AND shop_id=$4`, [carrierName, trackingCode, req.params.orderId, req.params.shopId]
+    );
+    res.json({ ok: true });
+  } catch (error) {
+    console.error("Etsy shipment update failed:", error.message);
+    res.status(502).json({ error: error.message || "Etsy n’a pas accepté les informations d’expédition." });
   }
 });
 export default router;
