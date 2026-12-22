@@ -51,6 +51,33 @@ router.put("/integrations/aliexpress", async (req, res) => {
   catch(error){console.error("AliExpress settings save failed:",error.message);res.status(500).json({error:"Impossible d’enregistrer les identifiants chiffrés; vérifie la clé Render et la migration 007."});}
 });
 router.delete("/integrations/aliexpress", async (req,res)=>{try{await pool.query("DELETE FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]);res.json({ok:true});}catch(error){console.error("AliExpress settings delete failed:",error.message);res.status(500).json({error:"Suppression impossible"});}});
+router.post("/alerts/discord/test", async (req, res) => {
+  const rawUrl = typeof req.body?.webhookUrl === "string" ? req.body.webhookUrl.trim() : "";
+  let webhook;
+  try { webhook = new URL(rawUrl); }
+  catch { return res.status(400).json({ error: "URL de webhook Discord invalide." }); }
+  if (webhook.protocol !== "https:" || !["discord.com", "discordapp.com"].includes(webhook.hostname) || !/^\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+\/?$/.test(webhook.pathname)) {
+    return res.status(400).json({ error: "Utilise l’URL complète d’un webhook Discord (discord.com/api/webhooks/…)." });
+  }
+  try {
+    const response = await fetch(webhook, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: `✅ Test du webhook Discord depuis Automatisation Etsy · ${new Date().toLocaleString("fr-FR")}` }),
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000)
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      console.error("Discord webhook test failed:", response.status, detail.slice(0, 500));
+      return res.status(502).json({ error: response.status === 401 || response.status === 404 ? "Discord refuse ce webhook. Vérifie que l’URL est complète et toujours active." : `Discord a refusé le test (HTTP ${response.status}).` });
+    }
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error("Discord webhook test request failed:", error.message);
+    return res.status(502).json({ error: "Impossible de joindre Discord. Vérifie l’URL et réessaie." });
+  }
+});
 router.get("/audit", async (req,res)=>{try{const result=await pool.query("SELECT l.created_at,l.action,u.display_name AS user,s.name AS shop_name FROM user_audit_log l LEFT JOIN user_accounts u ON u.id=l.user_account_id LEFT JOIN shops s ON s.id=l.shop_id WHERE l.user_account_id=$1 ORDER BY l.id DESC LIMIT 500",[req.user.id]);res.json(result.rows);}catch(error){console.error("Audit read failed:",error.message);res.status(500).json({error:error.code==="42703"?"Applique la migration 015_audit_shop_reference.sql dans Neon.":"Journal indisponible; vérifie la migration 010."});}});
 
 router.get("/health/db", async (_req, res) => {
