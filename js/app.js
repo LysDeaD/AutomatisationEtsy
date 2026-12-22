@@ -187,7 +187,8 @@ if(a==='lookupAli'){
     if(result.price!==null)$('fields').querySelector('[name="prix"]').value=Number(result.price).toFixed(2);
     if(result.deliveryDays)$('fields').querySelector('[name="jours"]').value=result.deliveryDays;
     if(result.image)$('fields').querySelector('[name="img"]').value=result.image;
-    status.textContent=`Infos récupérées (${result.currency}${result.skuCount?`, ${result.skuCount} variante(s)`:''}). Vérifie le prix et la variante avant d’enregistrer.`;
+    const markets=(result.markets||[]).map(m=>`<tr><td>${esc(m.country)}</td><td>${m.price===null?'—':`${Number(m.price).toFixed(2)} ${esc(m.currency)}`}</td><td>${m.deliveryDays?`${m.deliveryDays} j`:'—'}</td></tr>`).join('');
+    status.innerHTML=`Prix du produit par pays (hors transport)${result.skuCount?` · ${result.skuCount} variante(s)`:''}<div class="table-wrap"><table><thead><tr><th>Pays</th><th>Prix dès</th><th>Délai</th></tr></thead><tbody>${markets}</tbody></table></div>${result.failedMarkets?`<span class="note">${result.failedMarkets} pays sans résultat.</span>`:''} Vérifie la variante avant d’enregistrer.`;
   }catch(error){status.textContent=error.message}
   finally{button.disabled=false}
   return;

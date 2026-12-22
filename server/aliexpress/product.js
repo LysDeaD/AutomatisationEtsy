@@ -2,6 +2,10 @@ import { createHmac } from "node:crypto";
 
 const endpoint = "https://eco.taobao.com/router/rest";
 const method = "aliexpress.ds.product.get";
+// Representative markets for cross-country product-price and delivery-time comparison.
+const REFERENCE_COUNTRIES = ["DE", "US", "FR", "BR", "KR"];
+const TARGET_CURRENCY = "EUR";
+const TARGET_LANGUAGE = "FR";
 
 function config() {
   const { ALIEXPRESS_APP_KEY, ALIEXPRESS_APP_SECRET, ALIEXPRESS_ACCESS_TOKEN } = process.env;
@@ -28,18 +32,16 @@ function sign(params, secret) {
   return createHmac("sha256", secret).update(data, "utf8").digest("hex").toUpperCase();
 }
 
-export async function lookupAliExpressProduct(productUrl) {
-  const { appKey, appSecret, accessToken } = config();
-  const productId = extractAliExpressProductId(productUrl);
+async function lookupCountry(productId, country, { appKey, appSecret, accessToken }) {
   const params = {
     app_key: appKey,
     format: "json",
     method,
     session: accessToken,
     sign_method: "sha256",
-    ship_to_country: process.env.ALIEXPRESS_SHIP_TO_COUNTRY || "FR",
-    target_currency: process.env.ALIEXPRESS_TARGET_CURRENCY || "EUR",
-    target_language: process.env.ALIEXPRESS_TARGET_LANGUAGE || "FR",
+    ship_to_country: country,
+    target_currency: TARGET_CURRENCY,
+    target_language: TARGET_LANGUAGE,
     timestamp: new Date().toISOString().replace("T", " ").replace(/\.\d{3}Z$/, ""),
     v: "2.0",
     product_id: productId,
@@ -56,7 +58,7 @@ export async function lookupAliExpressProduct(productUrl) {
   if (body.error_response) throw new Error(`AliExpress API: ${body.error_response.sub_msg || body.error_response.msg || "requête refusée"}`);
   const result = body.aliexpress_ds_product_get_response?.result || body.result;
   const base = result?.ae_item_base_info_dto;
-  if (!base) throw new Error("AliExpress n’a pas renvoyé la fiche produit. Vérifie l’accès API et le lien.");
+  if (!base) throw new Error(`AliExpress n’a pas renvoyé la fiche pour ${country}.`);
   const skuRows = result.ae_item_sku_info_dtos?.ae_item_sku_info_d_t_o;
   const skus = Array.isArray(skuRows) ? skuRows : skuRows ? [skuRows] : [];
   const prices = skus.map(sku => Number(sku.offer_sale_price ?? sku.sku_price)).filter(price => Number.isFinite(price) && price >= 0);
@@ -64,15 +66,33 @@ export async function lookupAliExpressProduct(productUrl) {
   const imageString = result.ae_multimedia_info_dto?.image_urls || "";
   const image = imageString.split(";").find(Boolean) || "";
   return {
+    country,
+    price: prices.length ? Math.min(...prices) : null,
+    currency: skus[0]?.currency_code || base.currency_code || TARGET_CURRENCY,
+    deliveryDays: Number(result.logistics_info_dto?.delivery_time) || null,
+    skuCount: skus.length,
     productId: String(base.product_id || productId),
     name: String(store.store_name || `Vendeur AliExpress ${store.store_id || ""}`).trim(),
     sellerId: store.store_id ? String(store.store_id) : null,
-    price: prices.length ? Math.min(...prices) : null,
-    currency: skus[0]?.currency_code || base.currency_code || process.env.ALIEXPRESS_TARGET_CURRENCY || "EUR",
-    deliveryDays: Number(result.logistics_info_dto?.delivery_time) || null,
-    image,
-    url: `https://www.aliexpress.com/item/${base.product_id || productId}.html`,
+    image: image.startsWith("http://") ? image.replace("http://", "https://") : image,
     rating: store.item_as_described_rating ? Number(store.item_as_described_rating) : null,
-    skuCount: skus.length,
+  };
+}
+
+export async function lookupAliExpressProduct(productUrl) {
+  const credentials = config();
+  const productId = extractAliExpressProductId(productUrl);
+  const settled = await Promise.allSettled(REFERENCE_COUNTRIES.map(country => lookupCountry(productId, country, credentials)));
+  const markets = settled.filter(item => item.status === "fulfilled").map(item => item.value);
+  if (!markets.length) {
+    const failure = settled.find(item => item.status === "rejected");
+    throw new Error(failure?.reason?.message || "AliExpress n’a renvoyé aucun marché de référence.");
+  }
+  const primary = markets.find(market => market.country === "FR") || markets[0];
+  return {
+    ...primary,
+    url: `https://www.aliexpress.com/item/${primary.productId || productId}.html`,
+    markets,
+    failedMarkets: settled.filter(item => item.status === "rejected").length,
   };
 }
