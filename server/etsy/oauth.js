@@ -392,6 +392,56 @@ export async function restockEtsyListing(shopId, listingId, quantity) {
   );
   return { quantity: total, perVariant: quantity };
 }
+
+const BUYER_COUNTRIES = [
+  { code: "FR", name: "France", currency: "EUR" },
+  { code: "DE", name: "Allemagne", currency: "EUR" },
+  { code: "US", name: "États-Unis", currency: "USD" },
+  { code: "GB", name: "Royaume-Uni", currency: "GBP" },
+  { code: "CA", name: "Canada", currency: "CAD" },
+];
+
+function moneyValue(value) {
+  if (value == null) return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  const amount = Number(value.amount);
+  const divisor = Number(value.divisor) || 1;
+  return Number.isFinite(amount) ? amount / divisor : null;
+}
+
+export async function getEtsyBuyerPrices(shopId, listingId) {
+  const token = await validAccessToken(shopId);
+  return Promise.all(BUYER_COUNTRIES.map(async country => {
+    try {
+      const url = new URL(`${API_BASE}/application/listings/batch`);
+      url.search = new URLSearchParams({
+        listing_ids: String(listingId),
+        includes: "BuyerPrice",
+        buyer_country: country.code,
+        currency: country.currency,
+      }).toString();
+      const response = await etsyFetch(url.toString(), token);
+      const listing = (Array.isArray(response.results) ? response.results : []).find(item => String(item.listing_id) === String(listingId));
+      const price = listing?.buyer_price;
+      if (!price) return { ...country, available: false, message: "Etsy ne fournit pas de prix acheteur pour cette annonce." };
+      const currency = price.discounted_price?.currency_code || price.original_price?.currency_code || price.base_price?.currency_code || country.currency;
+      return {
+        ...country,
+        currency,
+        available: true,
+        displayPrice: moneyValue(price.discounted_price) ?? moneyValue(price.original_price) ?? moneyValue(price.base_price),
+        basePrice: moneyValue(price.base_price),
+        shippingCost: moneyValue(price.shipping_cost),
+        originalPrice: moneyValue(price.original_price),
+        discountedPrice: moneyValue(price.discounted_price),
+        freeShipping: Boolean(price.is_free_shipping),
+      };
+    } catch (error) {
+      console.error(`Etsy buyer-price lookup failed for ${country.code}:`, error.message);
+      return { ...country, available: false, message: "Prix temporairement indisponible." };
+    }
+  }));
+}
 function receiptStatus(receipt, deliveredByEtsy = false) {
   const normalized = String(receipt?.status || "").trim().toLowerCase();
   if (normalized === "canceled" || normalized === "cancelled") return "cancelled";
