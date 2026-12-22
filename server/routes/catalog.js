@@ -182,14 +182,6 @@ router.post("/shops/:shopId/suppliers/lookup", async (req, res) => {
   }
 });
 
-router.put("/shops/:shopId/suppliers/:supplierId/markets", async (req,res)=>{
-  if(!asPositiveId(req.params.shopId)||!asPositiveId(req.params.supplierId))return res.status(400).json({error:"Invalid shop or supplier ID"});
-  const markets=Array.isArray(req.body?.markets)?req.body.markets:null;
-  if(!markets||markets.length>20||markets.some(m=>!m||typeof m.country!=="string"||!Number.isFinite(Number(m.managedDiscount))||Number(m.managedDiscount)<0||Number(m.managedDiscount)>90))return res.status(400).json({error:"Remise invalide (0 à 90 %)."});
-  try{const result=await pool.query("UPDATE suppliers f SET market_data=$1::jsonb,updated_at=NOW() FROM products p WHERE f.product_id=p.id AND p.shop_id=$2 AND f.id=$3 RETURNING f.id",[JSON.stringify(markets),req.params.shopId,req.params.supplierId]);if(!result.rowCount)return res.status(404).json({error:"Supplier not found"});res.json({ok:true});}
-  catch(error){console.error("Supplier market update failed:",error.message);res.status(500).json({error:"Impossible d’enregistrer les remises par pays"});}
-});
-
 router.post("/shops/:shopId/suppliers", async (req, res) => {
   if (!asPositiveId(req.params.shopId)) return res.status(400).json({ error: "Invalid shop ID" });
   const productId = Number(req.body?.productId);
