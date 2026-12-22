@@ -34,3 +34,7 @@ Set `DATABASE_URL` to the Neon pooled connection string, `ADMIN_PASSWORD` to a u
 ## Etsy orders
 
 Order synchronization uses the Etsy `transactions_r` permission. If the current Etsy connection lacks it, click **Autoriser les commandes Etsy** and accept the additional read-only permission. Use **Synchroniser commandes** to import receipt ID, customer name when supplied, status, and total into Neon.
+
+## Supplier records
+
+Supplier records are entered manually for each imported product and stored in Neon. The dashboard can save the supplier name, AliExpress link, item and shipping prices, delivery estimate, dispute rate, and selected supplier. This does not connect to AliExpress or place orders automatically.

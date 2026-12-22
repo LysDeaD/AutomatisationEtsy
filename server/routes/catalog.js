@@ -138,6 +138,117 @@ router.delete("/shops/:shopId/products/:productId", async (req, res) => {
   }
 });
 
+router.get("/shops/:shopId/suppliers", async (req, res) => {
+  if (!asPositiveId(req.params.shopId)) return res.status(400).json({ error: "Invalid shop ID" });
+  try {
+    const result = await pool.query(
+      `SELECT f.id, f.product_id, p.name AS produit, f.name AS nom, f.product_url AS url,
+              f.image_url AS img, f.item_price AS prix, f.shipping_price AS port,
+              f.delivery_days AS jours, f.dispute_percent AS lit,
+              CASE WHEN f.blocked THEN 'Oui' ELSE 'Non' END AS bloque,
+              CASE WHEN p.selected_supplier_id = f.id THEN TRUE ELSE FALSE END AS selected
+       FROM suppliers f JOIN products p ON p.id = f.product_id
+       WHERE p.shop_id = $1 ORDER BY p.id, f.id`, [req.params.shopId]
+    );
+    res.json(result.rows);
+  } catch (error) {
+    console.error("List suppliers failed:", error.message);
+    res.status(500).json({ error: "Could not load suppliers" });
+  }
+});
+
+router.post("/shops/:shopId/suppliers", async (req, res) => {
+  if (!asPositiveId(req.params.shopId)) return res.status(400).json({ error: "Invalid shop ID" });
+  const productId = Number(req.body?.productId);
+  const name = String(req.body?.name || "").trim();
+  const url = String(req.body?.url || "").trim() || null;
+  const image = String(req.body?.image || "").trim() || null;
+  const price = Number(req.body?.price);
+  const shipping = Number(req.body?.shipping || 0);
+  const days = req.body?.days === "" || req.body?.days == null ? null : Number(req.body.days);
+  const disputes = Number(req.body?.disputes || 0);
+  if (!asPositiveId(productId) || !name || name.length > 200 ||
+      !Number.isFinite(price) || price < 0 || !Number.isFinite(shipping) || shipping < 0 ||
+      (days !== null && (!asNonNegativeInt(days) || days > 365)) || !Number.isFinite(disputes) || disputes < 0 || disputes > 100 ||
+      (url && !/^https:\/\//i.test(url)) || (image && !/^https:\/\//i.test(image))) {
+    return res.status(400).json({ error: "Invalid supplier fields; prices and links must be valid" });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const product = await client.query("SELECT id FROM products WHERE id=$1 AND shop_id=$2", [productId, req.params.shopId]);
+    if (!product.rowCount) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Product not found" }); }
+    const inserted = await client.query(
+      `INSERT INTO suppliers (product_id, name, product_url, image_url, item_price, shipping_price, delivery_days, dispute_percent)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+      [productId, name, url, image, price, shipping, days, disputes]
+    );
+    await client.query("COMMIT");
+    res.status(201).json({ id: Number(inserted.rows[0].id) });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("Create supplier failed:", error.message);
+    res.status(500).json({ error: "Could not create supplier" });
+  } finally { client.release(); }
+});
+
+router.put("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
+  if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.supplierId)) return res.status(400).json({ error: "Invalid shop or supplier ID" });
+  const name = String(req.body?.name || "").trim();
+  const url = String(req.body?.url || "").trim() || null;
+  const image = String(req.body?.image || "").trim() || null;
+  const price = Number(req.body?.price), shipping = Number(req.body?.shipping || 0);
+  const days = req.body?.days === "" || req.body?.days == null ? null : Number(req.body.days);
+  const disputes = Number(req.body?.disputes || 0), blocked = req.body?.blocked === true;
+  if (!name || name.length > 200 || !Number.isFinite(price) || price < 0 || !Number.isFinite(shipping) || shipping < 0 ||
+      (days !== null && (!asNonNegativeInt(days) || days > 365)) || !Number.isFinite(disputes) || disputes < 0 || disputes > 100 ||
+      (url && !/^https:\/\//i.test(url)) || (image && !/^https:\/\//i.test(image))) return res.status(400).json({ error: "Invalid supplier fields" });
+  try {
+    const result = await pool.query(
+      `UPDATE suppliers f SET name=$1, product_url=$2, image_url=$3, item_price=$4, shipping_price=$5,
+         delivery_days=$6, dispute_percent=$7, blocked=$8, updated_at=NOW()
+       FROM products p WHERE f.product_id=p.id AND p.shop_id=$9 AND f.id=$10 RETURNING f.id`,
+      [name, url, image, price, shipping, days, disputes, blocked, req.params.shopId, req.params.supplierId]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: "Supplier not found" });
+    res.json({ id: Number(result.rows[0].id) });
+  } catch (error) {
+    console.error("Update supplier failed:", error.message);
+    res.status(500).json({ error: "Could not update supplier" });
+  }
+});
+
+router.post("/shops/:shopId/suppliers/:supplierId/select", async (req, res) => {
+  if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.supplierId)) return res.status(400).json({ error: "Invalid shop or supplier ID" });
+  try {
+    const result = await pool.query(
+      `UPDATE products p SET selected_supplier_id=f.id, updated_at=NOW()
+       FROM suppliers f WHERE f.product_id=p.id AND p.shop_id=$1 AND f.id=$2 AND f.blocked=FALSE
+       RETURNING p.id`, [req.params.shopId, req.params.supplierId]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: "Available supplier not found" });
+    res.json({ ok: true });
+  } catch (error) {
+    console.error("Select supplier failed:", error.message);
+    res.status(500).json({ error: "Could not select supplier" });
+  }
+});
+
+router.delete("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
+  if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.supplierId)) return res.status(400).json({ error: "Invalid shop or supplier ID" });
+  try {
+    const result = await pool.query(
+      `DELETE FROM suppliers f USING products p WHERE f.product_id=p.id AND p.shop_id=$1 AND f.id=$2 RETURNING f.id`,
+      [req.params.shopId, req.params.supplierId]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: "Supplier not found" });
+    res.status(204).end();
+  } catch (error) {
+    console.error("Delete supplier failed:", error.message);
+    res.status(500).json({ error: "Could not delete supplier" });
+  }
+});
+
 router.get("/shops/:shopId/orders", async (req, res) => {
   if (!asPositiveId(req.params.shopId)) return res.status(400).json({ error: "Invalid shop ID" });
   try {

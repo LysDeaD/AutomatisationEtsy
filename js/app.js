@@ -54,7 +54,7 @@ return`<div class="card"><div class="pie" role="img" aria-label="Répartition : 
 const V={
 overview:["Vue d'ensemble",()=>`<div class="grid grid-4">${kpi('Ventes du mois',D.prod.reduce((a,p)=>a+ +p.ventes,0))}${kpi('Commandes à passer',late().length,late().length?'bad':'ok')}${kpi('Marges faibles',low().length,low().length?'warn':'ok')}${kpi('Automatisations actives',D.rules.filter(r=>r.actif=='Oui').length,'ok')}</div>`+sec('Problèmes à traiter')+problems()],
 orders:['Commandes',()=>sec('Commandes','cmd')+table(['Commande','Produit','Client','Statut','Marge','Actions'],D.cmd.map((o,i)=>{const p=D.prod.find(p=>p.nom==o.produit),s=ST.indexOf(o.statut),c=['bad','warn','warn','ok'][s];return row(c,['#'+o.num,esc(o.produit),esc(o.client),badge(s?o.statut:'Reçue, à passer',c),p?mg(p).pc.toFixed(1)+' %':'',(s<3?B('Étape suivante','next',o.num,'primary')+' ':'')+acts('cmd',i)])}))],
-suppliers:['Fournisseurs',()=>sec('Comparatif des fournisseurs','four')+D.prod.map(p=>{const b=best(p);return`<h3 class="t">${esc(p.nom)}, vendu ${eur(p.v)}</h3>`+table(['Fournisseur','Total','Écart','Marge','Évolution','Délai','Litiges','Statut','Actions'],fours(p).sort((a,c)=>cost(a)-cost(c)).map(f=>{const i=D.four.indexOf(f),x=f.bloque=='Oui',m=marge(p.v,cost(f));return row(x?'bad':f===b?'ok':'',[thumb(f.nom,f.img)+esc(f.nom),eur(cost(f)),b&&f!==b?(cost(f)>cost(b)?'+':'')+eur(cost(f)-cost(b)):'Référence',badge(m.pc.toFixed(1)+' %',m.pc<seuil()?'bad':'ok'),spark(f.hist),`<span title="Délai de livraison estimé par le fournisseur.">${f.jours} j</span>`,`<span title="Pourcentage de commandes associées à un litige dans les données simulées.">${badge(f.lit+' %',f.lit>5?'bad':'ok')}</span>`,x?badge('Bloqué','bad'):p.f==f.nom?badge('Actif'):B('Utiliser','use',i),`<a class="btn small" target="_blank" rel="noopener" href="${esc(/^https:/.test(f.url)?f.url:'https://fr.aliexpress.com/w/wholesale-'+encodeURIComponent(p.nom.replace(/ /g,'-'))+'.html')}">AliExpress</a> ${acts('four',i)}`])}))}).join('')],
+suppliers:['Fournisseurs',()=>sec('Comparatif des fournisseurs','four')+D.prod.map(p=>{const b=best(p);return`<h3 class="t">${esc(p.nom)}, vendu ${eur(p.v)}</h3>`+table(['Fournisseur','Total','Écart','Marge','Évolution','Délai','Litiges','Statut','Actions'],fours(p).sort((a,c)=>cost(a)-cost(c)).map(f=>{const i=D.four.indexOf(f),x=f.bloque=='Oui',m=marge(p.v,cost(f));return row(x?'bad':f===b?'ok':'',[thumb(f.nom,f.img)+esc(f.nom),eur(cost(f)),b&&f!==b?(cost(f)>cost(b)?'+':'')+eur(cost(f)-cost(b)):'Référence',badge(m.pc.toFixed(1)+' %',m.pc<seuil()?'bad':'ok'),spark(f.hist),`<span title="Délai de livraison estimé par le fournisseur.">${f.jours??'—'} j</span>`,`<span title="Pourcentage de commandes associées à un litige.">${badge(f.lit+' %',f.lit>5?'bad':'ok')}</span>`,x?badge('Bloqué','bad'):p.f==f.nom?badge('Actif'):B('Utiliser','use',f.id),`<a class="btn small" target="_blank" rel="noopener" href="${esc(/^https:/.test(f.url)?f.url:'https://fr.aliexpress.com/w/wholesale-'+encodeURIComponent(p.nom.replace(/ /g,'-'))+'.html')}">AliExpress</a> ${acts('four',i)}`])}))}).join('')],
 finance:['Comptabilité',()=>`<div class="grid grid-4">${kpi('Avancé aux fournisseurs',eur(642))}${kpi('Reversé par Etsy',eur(410))}${kpi('Écart de trésorerie',eur(-232),'bad')}</div>`+sec('Marge par produit',0,B('Exporter CSV','csv'))+table(['Produit','Vente','Coût','Marge nette','Taux'],D.prod.map(p=>{const m=mg(p),c=m.pc<seuil()?'bad':'ok';return row(c,[esc(p.nom),eur(p.v),eur(actif(p)?cost(actif(p)):0),eur(m.n),badge(m.pc.toFixed(1)+' %',c)])}))+sec('Simulateur et frais')+table(['Prix de vente','Coût avec port','Résultat'],[['<input class="input-mini" id="sv" type="number" value="25">','<input class="input-mini" id="sc" type="number" value="10">','<span id="res"></span>']])+'<br>'+table(['Frais','Valeur'],Object.entries(fees).map(([k,v])=>[k,`<input class="input-mini" type="number" step=".01" data-fee="${k}" value="${v}">`]))],
 products:['Produits & concurrence',()=>sec('Produits','prod')+table(['Produit','Score','Ventes','Actions'],D.prod.map((p,i)=>{const s=Math.round(p.dem*.4+(100-p.conc)*.3+Math.max(0,Math.min(100,mg(p).pc*2))*.3),c=s>55?'ok':'warn';return row(c,[thumb(p.nom)+esc(p.nom),badge(s+' / 100',c),p.ventes,acts('prod',i)])}))+sec('Prix concurrents Etsy','conc')+table(['Mot-clé','Avant','Actuel','Signal','Actions'],D.conc.map((c,i)=>{const d=+c.prix<+c.avant;return row(d?'bad':'ok',[esc(c.mot),eur(c.avant),eur(c.prix),badge(d?'En baisse':'Stable',d?'bad':'ok'),acts('conc',i)])}))+sec('Tendance de recherche')+table(['Mot-clé','Juillet à décembre (fictif, eRank à brancher)','Volume'],[['lampe lune',spark([3900,2400,1600,1000,1100,900].reverse()),'3 900']])],
 analytics:['Analytics',()=>sec('Répartition',0,['Profit','Ventes','Dépenses','Litiges'].map(x=>B(x,'pie',x,x==pie?'primary':'')).join(' '))+chart()],
@@ -112,7 +112,7 @@ $('storeSelect').addEventListener('change',async e=>{
   activeShopId=Number(e.target.value);
   localStorage.setItem('dc_shop_id',String(activeShopId));
   currentStore=String(activeShopId);
-  await Promise.all([loadLiveProducts(),loadLiveOrders()]);
+  await Promise.all([loadLiveProducts(),loadLiveOrders(),loadLiveSuppliers()]);
   draw();
 });
 
@@ -144,6 +144,20 @@ $('f').addEventListener('submit',async e=>{
     }catch(error){alert(error.message)}
     return;
   }
+  if(k==='four'&&activeShopId){
+    const existing=D.four[i];
+    const product=D.prod.find(p=>p.nom===v.produit);
+    if(!product){alert('Sélectionne un produit de la boutique.');return}
+    const body={productId:product.id,name:v.nom,url:v.url,image:v.img,price:Number(v.prix),shipping:Number(v.port),days:v.jours===''?null:Number(v.jours),disputes:Number(v.lit),blocked:v.bloque==='Oui'};
+    try{
+      const response=await fetch(existing?.id?`/api/shops/${activeShopId}/suppliers/${existing.id}`:`/api/shops/${activeShopId}/suppliers`,{method:existing?.id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||'Enregistrement du fournisseur impossible');
+      await Promise.all([loadLiveSuppliers(),loadLiveProducts()]);
+      $('dlg').close();draw();
+    }catch(error){alert(error.message)}
+    return;
+  }
   const o=D[k][i]||(k==='four'?{hist:[+v.prix]}:{});
   if(k==='four'&&i>=0&&+v.prix!=+o.prix)o.hist.push(+v.prix);
   if(k==='prod'&&o.nom&&o.nom!=v.nom)[...D.four,...D.cmd,...D.avis].forEach(x=>{if(x.produit==o.nom)x.produit=v.nom});
@@ -168,6 +182,7 @@ if(a=='in'||a=='out'){$('login').hidden=a=='in';C.unshift([now(),a=='in'?'Connex
 if(a=='csv'){const x=document.createElement('a');x.href=URL.createObjectURL(new Blob(['\ufeffProduit;Ventes;Revenu;Dépenses;Marge nette\n'+D.prod.map(p=>[p.nom,p.ventes,p.v*p.ventes,actif(p)?cost(actif(p))*p.ventes:0,mg(p).n*p.ventes].join(';')).join('\n')],{type:'text/csv'}));x.download='comptabilite-demo.csv';x.click();return}
 if(a==='del'){
   if(b.textContent!=='Confirmer'){b.textContent='Confirmer';return}
+  if(k==='four'&&activeShopId){const supplier=D.four[Number(i)];fetch(`/api/shops/${activeShopId}/suppliers/${supplier.id}`,{method:'DELETE'}).then(async response=>{if(!response.ok){const result=await response.json();throw new Error(result.error||'Suppression impossible')}await Promise.all([loadLiveSuppliers(),loadLiveProducts()]);draw()}).catch(error=>alert(error.message));return}
   if(k==='prod'&&activeShopId){const product=D.prod[Number(i)];fetch(`/api/shops/${activeShopId}/products/${product.id}`,{method:'DELETE'}).then(async response=>{if(!response.ok){const result=await response.json();throw new Error(result.error||'Suppression impossible')}await loadLiveProducts();log('Produit supprimé');draw()}).catch(error=>alert(error.message));return}
   D[k].splice(+i,1);log('Suppression')
 }
@@ -178,7 +193,10 @@ else if(a=='analyze-product'){const n=$('ap-name').value,c=+$('ap-cost').value,m
 else if(a=='run')run();
 else if(a=='pause'){paused=!paused;log(paused?'Bot en pause':'Bot réactivé')}
 else if(a=='next'){const o=D.cmd.find(o=>o.num==id),s=ST.indexOf(o.statut);if(paused&&!s)return;o.statut=ST[s+1];log('#'+id+' : '+o.statut)}
-else if(a=='use'){const f=D.four[id];D.prod.find(p=>p.nom==f.produit).f=f.nom;log('Fournisseur choisi : '+f.nom)}
+else if(a=='use'){
+  if(activeShopId){fetch(`/api/shops/${activeShopId}/suppliers/${id}/select`,{method:'POST'}).then(async response=>{const result=await response.json();if(!response.ok)throw new Error(result.error||'Sélection impossible');await loadLiveProducts();draw()}).catch(error=>alert(error.message));return}
+  const f=D.four.find(x=>x.id==id);if(f)D.prod.find(p=>p.nom==f.produit).f=f.nom;
+}
 draw()});
 draw();
 let liveShops=[];
@@ -196,6 +214,13 @@ async function loadLiveOrders(){
   const result=await response.json();
   if(!response.ok)throw new Error(result.error||'Chargement des commandes impossible');
   D.cmd=result.map(order=>({id:Number(order.id),num:order.num,produit:order.produit,client:order.client,statut:order.statut,montant:Number(order.sale_amount),etsy:true}));
+}
+async function loadLiveSuppliers(){
+  if(!activeShopId){D.four=[];return}
+  const response=await fetch(`/api/shops/${activeShopId}/suppliers`);
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error||'Chargement des fournisseurs impossible');
+  D.four=result.map(f=>({id:Number(f.id),productId:Number(f.product_id),produit:f.produit,nom:f.nom,prix:Number(f.prix),port:Number(f.port),jours:f.jours===null?null:Number(f.jours),lit:Number(f.lit),bloque:f.bloque,url:f.url||'',img:f.img||'',hist:[Number(f.prix)],selected:f.selected}));
 }
 function showShopSetup(){
   $('main').innerHTML=`<div class="card"><h2>Connecter Etsy ou créer une boutique</h2><p class="note">Connecte ta boutique Etsy pour importer ses fiches et ses commandes.</p><p><button id="etsyConnectSetup" class="btn primary" type="button">Connecter Etsy</button></p><p class="note">Tu peux aussi créer une boutique manuellement ci-dessous.</p><form id="shopSetupForm"><p><label>Nom de la boutique<br><input name="name" class="input-mini" maxlength="120" required placeholder="Ex. Ma boutique Etsy"></label></p><p><label>Plateforme<br><select name="platform" class="input-mini"><option value="etsy">Etsy</option><option value="manual">Autre / manuel</option></select></label></p><button class="btn primary" type="submit">Créer la boutique</button><p id="shopSetupError" class="note" role="alert"></p></form></div>`;
@@ -226,10 +251,10 @@ async function initializeCatalog(){
     activeShopId=Number(event.target.value);
     currentStore=String(activeShopId);
     localStorage.setItem('dc_shop_id',currentStore);
-    try{await loadLiveProducts();await loadLiveOrders();draw()}catch(error){alert(error.message)}
+    try{await Promise.all([loadLiveProducts(),loadLiveOrders(),loadLiveSuppliers()]);draw()}catch(error){alert(error.message)}
   };
   localStorage.setItem('dc_shop_id',currentStore);
-  await Promise.all([loadLiveProducts(),loadLiveOrders()]);
+  await Promise.all([loadLiveProducts(),loadLiveOrders(),loadLiveSuppliers()]);
   draw();
 }
 async function initializeEtsyStatus(){
