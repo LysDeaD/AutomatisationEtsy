@@ -70,6 +70,17 @@ router.post("/alerts/discord/test", async (req, res) => {
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
       console.error("Discord webhook test failed:", response.status, detail.slice(0, 500));
+      if (response.status === 429) {
+        let retrySeconds = Number(response.headers.get("retry-after"));
+        try {
+          const payload = JSON.parse(detail);
+          if (Number.isFinite(Number(payload.retry_after))) retrySeconds = Number(payload.retry_after);
+        } catch {}
+        const wait = Number.isFinite(retrySeconds) && retrySeconds > 0
+          ? ` Réessaie dans environ ${Math.ceil(retrySeconds)} seconde(s).`
+          : " Attends un peu avant de réessayer.";
+        return res.status(429).json({ error: `Discord limite temporairement les envois.${wait}` });
+      }
       return res.status(502).json({ error: response.status === 401 || response.status === 404 ? "Discord refuse ce webhook. Vérifie que l’URL est complète et toujours active." : `Discord a refusé le test (HTTP ${response.status}).` });
     }
     return res.json({ ok: true });
