@@ -4,7 +4,7 @@ import { pool } from "../db/index.js";
 const API_BASE = "https://api.etsy.com/v3";
 const AUTH_URL = "https://www.etsy.com/oauth/connect";
 const TOKEN_URL = `${API_BASE}/public/oauth/token`;
-const SCOPES = ["shops_r", "listings_r", "transactions_r"];
+const SCOPES = ["shops_r", "listings_r"];
 
 function config() {
   const { ETSY_KEYSTRING, ETSY_SHARED_SECRET, ETSY_REDIRECT_URI, ETSY_TOKEN_ENCRYPTION_KEY } = process.env;
@@ -143,6 +143,98 @@ export async function completeAuthorization(code, state) {
   }
 }
 
+async function validAccessToken(shopId) {
+  const { encryptionKey, keystring } = config();
+  const found = await pool.query(
+    `SELECT c.access_token_encrypted, c.refresh_token_encrypted, c.access_token_expires_at
+     FROM etsy_connections c WHERE c.shop_id = $1`, [shopId]
+  );
+  if (!found.rowCount) throw new Error("Etsy shop is not connected");
+  const connection = found.rows[0];
+  if (new Date(connection.access_token_expires_at).getTime() > Date.now() + 60_000) {
+    return decryptToken(connection.access_token_encrypted);
+  }
+  const refreshToken = decryptToken(connection.refresh_token_encrypted);
+  const response = await fetch(TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: new URLSearchParams({ grant_type: "refresh_token", client_id: keystring, refresh_token: refreshToken }),
+  });
+  const tokens = await response.json().catch(() => ({}));
+  if (!response.ok || !tokens.access_token || !tokens.refresh_token) {
+    throw new Error(`Etsy token refresh failed (${response.status})`);
+  }
+  await pool.query(
+    `UPDATE etsy_connections SET access_token_encrypted = $1, refresh_token_encrypted = $2,
+       access_token_expires_at = NOW() + ($3 * INTERVAL '1 second'), updated_at = NOW()
+     WHERE shop_id = $4`,
+    [encryptToken(tokens.access_token, encryptionKey), encryptToken(tokens.refresh_token, encryptionKey),
+     Number(tokens.expires_in) || 3600, shopId]
+  );
+  return tokens.access_token;
+}
+
+function listingPrice(price) {
+  if (typeof price === "number") return price;
+  const amount = Number(price?.amount);
+  const divisor = Number(price?.divisor) || 1;
+  return Number.isFinite(amount) ? amount / divisor : 0;
+}
+
+export async function syncActiveListings(shopId) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id FROM shops s
+     JOIN etsy_connections c ON c.shop_id = s.id
+     WHERE s.id = $1 AND s.platform = 'etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Etsy shop is not connected");
+  const token = await validAccessToken(shopId);
+  const etsyShopId = connection.rows[0].external_shop_id;
+  let offset = 0;
+  const listingsToSave = [];
+  while (offset < 10_000) {
+    const url = new URL(`${API_BASE}/application/shops/${etsyShopId}/listings`);
+    url.search = new URLSearchParams({ state: "active", limit: "100", offset: String(offset) }).toString();
+    const page = await etsyFetch(url.toString(), token);
+    const listings = Array.isArray(page.results) ? page.results : [];
+    listingsToSave.push(...listings);
+    if (listings.length < 100) break;
+    offset += listings.length;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (const listing of listingsToSave) {
+      await client.query(
+        `INSERT INTO products
+           (shop_id, name, sale_price, sales_count, etsy_listing_id, etsy_listing_state, etsy_listing_url)
+         VALUES ($1, $2, $3, 0, $4, $5, $6)
+         ON CONFLICT (shop_id, etsy_listing_id) WHERE etsy_listing_id IS NOT NULL
+         DO UPDATE SET name = EXCLUDED.name, sale_price = EXCLUDED.sale_price,
+           etsy_listing_state = EXCLUDED.etsy_listing_state, etsy_listing_url = EXCLUDED.etsy_listing_url,
+           updated_at = NOW()`,
+        [shopId, String(listing.title || `Etsy listing ${listing.listing_id}`).slice(0, 200),
+         listingPrice(listing.price), String(listing.listing_id), String(listing.state || "active"),
+         listing.url || null]
+      );
+    }
+    await client.query("COMMIT");
+    return listingsToSave.length;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+export async function syncAllConnectedShops() {
+  const result = await pool.query("SELECT shop_id FROM etsy_connections ORDER BY shop_id");
+  const synced = [];
+  for (const row of result.rows) {
+    synced.push({ shopId: Number(row.shop_id), listings: await syncActiveListings(row.shop_id) });
+  }
+  return synced;
+}
 export async function connectedShops() {
   const result = await pool.query(
     `SELECT s.id, s.name, s.external_shop_id, c.scopes, c.access_token_expires_at, c.connected_at
@@ -150,3 +242,6 @@ export async function connectedShops() {
   );
   return result.rows;
 }
+
+
+

@@ -228,9 +228,25 @@ async function initializeEtsyStatus(){
   const response=await fetch('/api/etsy/status');
   if(!response.ok){$('etsyStatus').textContent='Etsy à configurer';return}
   const result=await response.json();
-  $('etsyStatus').textContent=result.connected.length?`Etsy connecté : ${result.connected.map(shop=>shop.name).join(', ')}`:'Etsy non connecté';
+  const connected=result.connected.length>0;
+  $('etsyStatus').textContent=connected?`Etsy connecté : ${result.connected.map(shop=>shop.name).join(', ')}`:'Etsy non connecté';
+  $('etsySync').hidden=!connected;
 }
 $('etsyConnect').addEventListener('click',()=>location.assign('/api/etsy/connect'));
+$('etsySync').addEventListener('click',async event=>{
+  const button=event.currentTarget;
+  button.disabled=true;
+  button.textContent='Synchronisation…';
+  try{
+    const response=await fetch('/api/etsy/sync',{method:'POST'});
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||'Synchronisation impossible');
+    await initializeCatalog();
+    const count=result.synced.reduce((total,shop)=>total+shop.listings,0);
+    alert(`${count} fiche(s) Etsy synchronisée(s) vers Neon.`);
+  }catch(error){alert(error.message)}
+  finally{button.disabled=false;button.textContent='Synchroniser Etsy'}
+});
 (async function initializeAdminAccess(){
   const login = $('login');
   const layout = $('appLayout');
@@ -278,6 +294,7 @@ $('etsyConnect').addEventListener('click',()=>location.assign('/api/etsy/connect
     location.reload();
   });
 })();
+
 
 
 

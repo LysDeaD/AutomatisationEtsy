@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { beginAuthorization, completeAuthorization, connectedShops } from "../etsy/oauth.js";
+import { beginAuthorization, completeAuthorization, connectedShops, syncAllConnectedShops } from "../etsy/oauth.js";
 import { requireAuth } from "../auth.js";
 
 const router = Router();
@@ -29,6 +29,14 @@ router.get("/connect", requireAuth, async (_req, res) => {
   }
 });
 
+router.post("/sync", requireAuth, async (_req, res) => {
+  try {
+    res.json({ synced: await syncAllConnectedShops() });
+  } catch (error) {
+    console.error("Etsy listing sync failed:", error.message);
+    res.status(502).json({ error: "Could not synchronize Etsy listings" });
+  }
+});
 router.get("/status", requireAuth, async (_req, res) => {
   try {
     res.json({ connected: await connectedShops() });
@@ -39,5 +47,6 @@ router.get("/status", requireAuth, async (_req, res) => {
 });
 
 export default router;
+
 
 

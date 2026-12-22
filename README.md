@@ -13,21 +13,21 @@ Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto'
 
 ## Neon schema
 
-Run `server/db/migrations/001_initial_schema.sql` in the Neon SQL Editor once.
+Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, then `003_etsy_listings.sql`.
 
-## Connected screen
-
-After administrator login, the dashboard loads the real shops and products from Neon. If there are no shops yet, it offers a form to create the first one. In the Products screen, add, edit, and delete operations are saved through the protected API.
-
-The other dashboard sections still use demonstration data. Supplier, order, and automation persistence will be connected in later steps.
-
-## Render environment
-
-Set `DATABASE_URL` to the Neon pooled connection string. Set `ADMIN_PASSWORD` to a unique administrator password. Set `AUTH_SECRET` to the generated random value. Keep all three out of GitHub and browser-side code.
-## Etsy OAuth setup
+## Etsy connection and listing sync
 
 Register this exact callback URL in the Etsy Developer Portal:
 
 `https://automatisation-etsy.onrender.com/api/etsy/callback`
 
-Then add `ETSY_KEYSTRING`, `ETSY_SHARED_SECRET`, and `ETSY_REDIRECT_URI` in Render. Generate `ETSY_TOKEN_ENCRYPTION_KEY` with Node.js using `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`. Run `server/db/migrations/002_etsy_oauth.sql` in Neon after migration 001. The Etsy connect button requests read-only shop, listing, and transaction scopes.
+Set `ETSY_KEYSTRING`, `ETSY_SHARED_SECRET`, and `ETSY_REDIRECT_URI` in Render. Generate `ETSY_TOKEN_ENCRYPTION_KEY` with Node.js using `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`. After authorizing Etsy, use **Synchroniser Etsy** to import active listings into Neon. The integration requests read-only shop and listing scopes. Etsy tokens are encrypted before storage.
+
+## Connected screen
+
+After administrator login, the dashboard loads shops and products from Neon. Product add/edit/delete operations affect Neon only; they do not publish changes to Etsy. Other dashboard sections still use demonstration data. Supplier, order, and automation persistence will be connected later.
+
+## Render environment
+
+Set `DATABASE_URL` to the Neon pooled connection string, `ADMIN_PASSWORD` to a unique administrator password, and `AUTH_SECRET` to a random secret of at least 32 characters. Keep all secrets out of GitHub and browser-side code.
+
