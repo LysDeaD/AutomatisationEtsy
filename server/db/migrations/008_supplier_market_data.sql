@@ -1,0 +1,2 @@
+ALTER TABLE suppliers
+  ADD COLUMN IF NOT EXISTS market_data JSONB NOT NULL DEFAULT '[]'::jsonb;

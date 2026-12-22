@@ -62,12 +62,17 @@ async function lookupCountry(productId, country, { appKey, appSecret, accessToke
   const skuRows = result.ae_item_sku_info_dtos?.ae_item_sku_info_d_t_o;
   const skus = Array.isArray(skuRows) ? skuRows : skuRows ? [skuRows] : [];
   const prices = skus.map(sku => Number(sku.offer_sale_price ?? sku.sku_price)).filter(price => Number.isFinite(price) && price >= 0);
+  const originalPrices = skus.map(sku => Number(sku.sku_price)).filter(price => Number.isFinite(price) && price > 0);
+  const originalPrice = originalPrices.length ? Math.min(...originalPrices) : null;
+  const salePrice = prices.length ? Math.min(...prices) : null;
   const store = result.ae_store_info || {};
   const imageString = result.ae_multimedia_info_dto?.image_urls || "";
   const image = imageString.split(";").find(Boolean) || "";
   return {
     country,
-    price: prices.length ? Math.min(...prices) : null,
+    price: salePrice,
+    originalPrice,
+    discountPercent: originalPrice && salePrice !== null && originalPrice > salePrice ? Math.round((1 - salePrice / originalPrice) * 100) : 0,
     currency: skus[0]?.currency_code || base.currency_code || TARGET_CURRENCY,
     deliveryDays: Number(result.logistics_info_dto?.delivery_time) || null,
     skuCount: skus.length,

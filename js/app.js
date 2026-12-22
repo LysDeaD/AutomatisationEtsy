@@ -52,6 +52,7 @@ auto:['Automatisations',()=>sec('Règles','rules',B('Exécuter maintenant','run'
 alerts:['Alertes',()=>sec('Alertes actives')+problems()+sec('Canaux',0,B('Envoyer un test','test'))+table(['Canal','Adresse ou webhook','Actif'],Object.entries(chan).map(([k,v])=>[k,`<input class="input-mini" style="width:240px" data-hook="${k}" value="${esc(hooks[k])}">`,sw(k,v)]))],
 admin:['Administration',()=>sec("Journal d'audit",0,B('Se déconnecter','out'))+table(['Quand','Qui','Action'],J.map(j=>j.map(esc)))+sec('Connexions')+table(['Quand','Événement'],C)]};
 V.integrations=['Connexions API',()=>sec('AliExpress — identifiants du compte')+`<div class="card"><p id="aliSettingsState" class="note">Vérification de la configuration…</p><p>Les identifiants seront chiffrés avant leur enregistrement. Ils ne seront plus affichés après sauvegarde.</p><label>App Key<br><input id="aliAppKey" class="input-mini" autocomplete="off"></label><p><label>App Secret<br><input id="aliAppSecret" class="input-mini" type="password" autocomplete="new-password"></label></p><p><label>Access Token<br><input id="aliAccessToken" class="input-mini" type="password" autocomplete="new-password"></label></p><p><button class="btn primary" data-a="saveAliSettings">Enregistrer les identifiants</button> <button class="btn" data-a="deleteAliSettings">Supprimer ma configuration</button></p><p class="note">Laisse les champs vides tant que tu veux utiliser le mode simulation.</p></div>`];
+V.marketprices=['Prix & remises par pays',()=>sec('Prix relevés par marché')+table(['Produit','Fournisseur','Pays','Prix actuel','Prix précédent','Remise','Délai'],D.four.flatMap(f=>(f.marketData||[]).map(m=>[esc(f.produit),esc(f.nom),esc(m.country),m.price==null?'—':eur(m.price),m.originalPrice==null?'—':eur(m.originalPrice),m.discountPercent?badge(m.discountPercent+' %','warn'):'—',m.deliveryDays?m.deliveryDays+' j':'—'])))+`<p class="note">Les prix varient selon la variante et la destination. Le tableau est alimenté quand tu récupères puis enregistres les informations AliExpress du fournisseur.</p>`];
 
 // --- Modules complémentaires de démonstration ---
 const baseData=JSON.parse(JSON.stringify(D));
@@ -139,7 +140,7 @@ $('f').addEventListener('submit',async e=>{
     const existing=D.four[i];
     const product=D.prod.find(p=>p.nom===v.produit);
     if(!product){alert('Sélectionne un produit de la boutique.');return}
-    const body={productId:product.id,name:v.nom,url:v.url,image:v.img,price:Number(v.prix),shipping:Number(v.port),days:v.jours===''?null:Number(v.jours),blocked:v.bloque==='Oui',isSimulated:Boolean(edit.simulated)};
+    const body={productId:product.id,name:v.nom,url:v.url,image:v.img,price:Number(v.prix),shipping:Number(v.port),days:v.jours===''?null:Number(v.jours),blocked:v.bloque==='Oui',isSimulated:Boolean(edit.simulated),marketData:edit.marketData||[]};
     if(edit.simulated&&!confirm('MODE SIMULATION : ces données fictives seront enregistrées dans Neon. Continuer ?'))return;
     try{
       const response=await fetch(existing?.id?`/api/shops/${activeShopId}/suppliers/${existing.id}`:`/api/shops/${activeShopId}/suppliers`,{method:existing?.id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -155,8 +156,8 @@ $('f').addEventListener('submit',async e=>{
   if(k==='prod'&&o.nom&&o.nom!=v.nom)[...D.four,...D.cmd,...D.avis].forEach(x=>{if(x.produit==o.nom)x.produit=v.nom});
   Object.assign(o,v);if(i<0)D[k].push(o);log((i<0?'Ajout : ':'Modification : ')+(o.nom||o.motif||o.mot||o.num||o.produit));$('dlg').close();draw();
 });
-const G={overview:'Pilotage',finance:'Business',auto:'Système'};
-$('nav').innerHTML=Object.entries(V).map(([k,v])=>(G[k]?`<div class="nav-group-label">${G[k]}</div>`:'')+`<button class="nav-item" data-v="${k}">${v[0]}</button>`).join('');
+const G={overview:'Pilotage',orders:'Pilotage',products:'Catalogue',suppliers:'Fournisseurs',marketprices:'Fournisseurs',finance:'Business',analytics:'Business',auto:'Automatisations',alerts:'Automatisations',sav:'Service client',integrations:'Compte',admin:'Compte'};
+let lastGroup='';$('nav').innerHTML=Object.entries(V).map(([k,v])=>{const group=G[k]||'Autres',heading=group!==lastGroup?`<div class="nav-group-label">${group}</div>`:'';lastGroup=group;return heading+`<button class="nav-item" data-v="${k}">${v[0]}</button>`}).join('');
 function theme(t){document.documentElement.dataset.theme=t;$('themeToggle').textContent=t=='dark'?'Mode clair':'Mode sombre';try{localStorage.setItem('dc_theme',t)}catch(e){}}
 let t0='light';try{t0=localStorage.getItem('dc_theme')||'light'}catch(e){}theme(t0);
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-v][role=link]:not(button)')){e.preventDefault();view=e.target.dataset.v;draw()}});
@@ -179,6 +180,7 @@ if(a==='lookupAli'){
     const response=await fetch(`/api/shops/${activeShopId}/suppliers/lookup`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});
     const result=await response.json();if(!response.ok)throw new Error(result.error||'Lecture AliExpress impossible');
     edit.simulated=Boolean(result.simulated);
+    edit.marketData=result.markets||[];
     $('fields').querySelector('[name="nom"]').value=result.name||'';
     if(result.price!==null)$('fields').querySelector('[name="prix"]').value=Number(result.price).toFixed(2);
     if(result.deliveryDays)$('fields').querySelector('[name="jours"]').value=result.deliveryDays;
@@ -233,7 +235,7 @@ async function loadLiveSuppliers(){
   const response=await fetch(`/api/shops/${activeShopId}/suppliers`);
   const result=await response.json();
   if(!response.ok)throw new Error(result.error||'Chargement des fournisseurs impossible');
-  D.four=result.map(f=>({id:Number(f.id),productId:Number(f.product_id),produit:f.produit,nom:f.nom,prix:Number(f.prix),port:Number(f.port),jours:f.jours===null?null:Number(f.jours),bloque:f.bloque,url:f.url||'',img:f.img||'',hist:[Number(f.prix)],selected:f.selected,simulated:Boolean(f.simulated)}));
+  D.four=result.map(f=>({id:Number(f.id),productId:Number(f.product_id),produit:f.produit,nom:f.nom,prix:Number(f.prix),port:Number(f.port),jours:f.jours===null?null:Number(f.jours),bloque:f.bloque,url:f.url||'',img:f.img||'',hist:[Number(f.prix)],selected:f.selected,simulated:Boolean(f.simulated),marketData:f.market_data||[]}));
 }
 function showShopSetup(){
   $('main').innerHTML=`<div class="card"><h2>Connecter Etsy ou créer une boutique</h2><p class="note">Connecte ta boutique Etsy pour importer ses fiches et ses commandes.</p><p><button id="etsyConnectSetup" class="btn primary" type="button">Connecter Etsy</button></p><p class="note">Tu peux aussi créer une boutique manuellement ci-dessous.</p><form id="shopSetupForm"><p><label>Nom de la boutique<br><input name="name" class="input-mini" maxlength="120" required placeholder="Ex. Ma boutique Etsy"></label></p><p><label>Plateforme<br><select name="platform" class="input-mini"><option value="etsy">Etsy</option><option value="manual">Autre / manuel</option></select></label></p><button class="btn primary" type="submit">Créer la boutique</button><p id="shopSetupError" class="note" role="alert"></p></form></div>`;
@@ -326,7 +328,7 @@ $('etsyOrdersSync').addEventListener('click',async event=>{
   }
   if(authenticated){
     login.hidden=true;
-    try{await initializeCatalog();await initializeEtsyStatus();layout.hidden=false}catch(error){$('main').innerHTML=`<div class="card"><h2>Chargement impossible</h2><p>${esc(error.message)}</p><button class="btn primary" onclick="location.reload()">Réessayer</button></div>`;layout.hidden=false}
+    try{await initializeCatalog();await initializeEtsyStatus();layout.hidden=false;const params=new URLSearchParams(location.search);if(params.get('etsy')==='connected'){history.replaceState(null,'',location.pathname);if(confirm('Boutique Etsy autorisée. Importer ses annonces et commandes maintenant ?')){try{const listings=await fetch('/api/etsy/sync',{method:'POST'}),ld=await listings.json();if(!listings.ok)throw Error(ld.error||'Import annonces impossible');const orders=await fetch('/api/etsy/orders/sync',{method:'POST'}),od=await orders.json();if(!orders.ok)throw Error(od.error||'Import commandes impossible');await initializeCatalog();alert('Import terminé : '+ld.synced.reduce((n,x)=>n+x.listings,0)+' annonce(s), '+od.synced.reduce((n,x)=>n+x.orders,0)+' commande(s).')}catch(error){alert(error.message)}}}}catch(error){$('main').innerHTML=`<div class="card"><h2>Chargement impossible</h2><p>${esc(error.message)}</p><button class="btn primary" onclick="location.reload()">Réessayer</button></div>`;layout.hidden=false}
   }else{
     layout.hidden=true;
     login.hidden=false;
