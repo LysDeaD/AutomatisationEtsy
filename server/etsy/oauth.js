@@ -78,6 +78,12 @@ export async function beginAuthorization(userAccountId) {
 
 export async function completeAuthorization(code, state) {
   const { keystring, redirectUri, encryptionKey } = config();
+  const pending = await pool.query(
+    `SELECT u.api_paused FROM etsy_oauth_states x JOIN user_accounts u ON u.id=x.user_account_id
+     WHERE x.state=$1 AND x.expires_at>NOW()`, [state]
+  );
+  if (!pending.rowCount) throw new Error("OAuth state is missing, expired, or already used");
+  if (pending.rows[0].api_paused) throw new Error("Etsy connections are paused for this account");
   const consumed = await pool.query(
     "DELETE FROM etsy_oauth_states WHERE state = $1 AND expires_at > NOW() RETURNING code_verifier, user_account_id",
     [state]
@@ -160,11 +166,13 @@ export async function completeAuthorization(code, state) {
 async function validAccessToken(shopId) {
   const { encryptionKey, keystring } = config();
   const found = await pool.query(
-    `SELECT c.access_token_encrypted, c.refresh_token_encrypted, c.access_token_expires_at
-     FROM etsy_connections c WHERE c.shop_id = $1`, [shopId]
+    `SELECT c.access_token_encrypted, c.refresh_token_encrypted, c.access_token_expires_at,u.api_paused
+     FROM etsy_connections c JOIN shops s ON s.id=c.shop_id
+     JOIN user_accounts u ON u.id=s.owner_user_id WHERE c.shop_id = $1`, [shopId]
   );
   if (!found.rowCount) throw new Error("Etsy shop is not connected");
   const connection = found.rows[0];
+  if (connection.api_paused) throw new Error("Les connexions Etsy et AliExpress sont en pause pour ce compte.");
   if (new Date(connection.access_token_expires_at).getTime() > Date.now() + 60_000) {
     return decryptToken(connection.access_token_encrypted);
   }
@@ -261,10 +269,12 @@ export async function processEtsyWebhook(payload) {
   const externalShopId = String(payload?.shop_id || "");
   if (!/^\d+$/.test(externalShopId)) throw new Error("Etsy webhook is missing shop ID");
   const shopResult = await pool.query(
-    `SELECT s.id, s.external_shop_id FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+    `SELECT s.id, s.external_shop_id,u.api_paused FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     JOIN user_accounts u ON u.id=s.owner_user_id
      WHERE s.platform='etsy' AND s.external_shop_id=$1`, [externalShopId]
   );
   if (!shopResult.rowCount) return { ignored: true };
+  if (shopResult.rows[0].api_paused) return { ignored: true, paused: true };
   const shopId = shopResult.rows[0].id;
 
   if (eventType.startsWith("order.")) {

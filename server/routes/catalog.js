@@ -3,6 +3,7 @@ import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
 import { decryptSecret } from "../secrets.js";
 import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices } from "../etsy/oauth.js";
+import { requireApiActive } from "../auth.js";
 
 const router = Router();
 router.param("shopId", async (req, res, next, shopId) => {
@@ -72,7 +73,7 @@ router.get("/shops/:shopId/products", async (req, res) => {
   }
 });
 
-router.post("/shops/:shopId/products/:productId/etsy-restock", async (req, res) => {
+router.post("/shops/:shopId/products/:productId/etsy-restock", requireApiActive, async (req, res) => {
   if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.productId)) {
     return res.status(400).json({ error: "Identifiant de boutique ou produit invalide." });
   }
@@ -95,7 +96,7 @@ router.post("/shops/:shopId/products/:productId/etsy-restock", async (req, res) 
   }
 });
 
-router.get("/shops/:shopId/products/:productId/etsy-country-prices", async (req, res) => {
+router.get("/shops/:shopId/products/:productId/etsy-country-prices", requireApiActive, async (req, res) => {
   if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.productId)) {
     return res.status(400).json({ error: "Identifiant de boutique ou produit invalide." });
   }
@@ -209,7 +210,7 @@ router.get("/shops/:shopId/suppliers", async (req, res) => {
   }
 });
 
-router.post("/shops/:shopId/suppliers/lookup", async (req, res) => {
+router.post("/shops/:shopId/suppliers/lookup", requireApiActive, async (req, res) => {
   if (!asPositiveId(req.params.shopId)) return res.status(400).json({ error: "Invalid shop ID" });
   const productUrl = String(req.body?.url || "").trim();
   if (!productUrl || productUrl.length > 2000) return res.status(400).json({ error: "Provide an AliExpress product URL" });
@@ -357,7 +358,7 @@ router.post("/shops/:shopId/orders/:orderId/supplier", async (req, res) => {
   } catch (error) { console.error("Supplier order update failed:", error.message); res.status(500).json({ error: "Impossible d’enregistrer l’étape fournisseur." }); }
 });
 
-router.post("/shops/:shopId/orders/:orderId/ship", async (req, res) => {
+router.post("/shops/:shopId/orders/:orderId/ship", requireApiActive, async (req, res) => {
   if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.orderId)) return res.status(400).json({ error: "Identifiant de commande invalide." });
   const carrierName = String(req.body?.carrierName || "").trim();
   const trackingCode = String(req.body?.trackingCode || "").trim();

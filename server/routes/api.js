@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { authStatus, createFirstAccount, login, logout, registerAccount, requireAuth, getSession } from "../auth.js";
+import { authStatus, createFirstAccount, login, logout, registerAccount, requireAuth, requireApiActive, getSession } from "../auth.js";
 import { checkDatabase } from "../db/index.js";
 import { pool } from "../db/index.js";
 import catalogRouter from "./catalog.js";
@@ -15,6 +15,30 @@ router.post("/auth/login", login);
 router.post("/auth/logout", logout);
 router.use("/etsy", etsyRouter);
 router.use(requireAuth);
+
+router.get("/automation/api-pause", async (req, res) => {
+  try {
+    const result = await pool.query("SELECT api_paused FROM user_accounts WHERE id=$1 AND active=TRUE", [req.user.id]);
+    if (!result.rowCount) return res.status(401).json({ error: "Compte indisponible." });
+    res.json({ paused: result.rows[0].api_paused });
+  } catch (error) {
+    console.error("API pause status failed:", error.message);
+    res.status(503).json({ error: "Impossible de lire l’état des connexions API." });
+  }
+});
+router.post("/automation/api-pause", async (req, res) => {
+  try {
+    const result = await pool.query("UPDATE user_accounts SET api_paused=NOT api_paused,updated_at=NOW() WHERE id=$1 AND active=TRUE RETURNING api_paused", [req.user.id]);
+    if (!result.rowCount) return res.status(401).json({ error: "Compte indisponible." });
+    const paused = result.rows[0].api_paused;
+    try { await pool.query("INSERT INTO user_audit_log(user_account_id,action) VALUES($1,$2)", [req.user.id, paused ? "Connexions Etsy et AliExpress mises en pause" : "Connexions Etsy et AliExpress reprises"]); }
+    catch (error) { console.error("API pause audit write failed:", error.message); }
+    res.json({ paused });
+  } catch (error) {
+    console.error("API pause toggle failed:", error.message);
+    res.status(503).json({ error: "Impossible de modifier l’état des connexions API." });
+  }
+});
 
 router.get("/integrations/aliexpress", async (req, res) => {
   try { const result=await pool.query("SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]); res.json({configured:Boolean(result.rowCount)}); }

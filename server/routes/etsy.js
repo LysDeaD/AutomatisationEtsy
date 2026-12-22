@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { beginAuthorization, completeAuthorization, connectedShops, syncAllConnectedShops, syncAllConnectedReceipts, processEtsyWebhook } from "../etsy/oauth.js";
-import { requireAuth } from "../auth.js";
+import { requireAuth, requireApiActive } from "../auth.js";
 
 const router = Router();
 
@@ -57,7 +57,7 @@ router.get("/callback", async (req, res) => {
   }
 });
 
-router.get("/connect", requireAuth, async (req, res) => {
+router.get("/connect", requireAuth, requireApiActive, async (req, res) => {
   try {
     res.redirect(await beginAuthorization(req.user.id));
   } catch (error) {
@@ -66,7 +66,7 @@ router.get("/connect", requireAuth, async (req, res) => {
   }
 });
 
-router.post("/sync", requireAuth, async (req, res) => {
+router.post("/sync", requireAuth, requireApiActive, async (req, res) => {
   try {
     res.json({ synced: await syncAllConnectedShops(req.user.id) });
   } catch (error) {
@@ -74,7 +74,7 @@ router.post("/sync", requireAuth, async (req, res) => {
     res.status(502).json({ error: "Could not synchronize Etsy listings" });
   }
 });
-router.post("/orders/sync", requireAuth, async (req, res) => {
+router.post("/orders/sync", requireAuth, requireApiActive, async (req, res) => {
   try {
     res.json({ synced: await syncAllConnectedReceipts(req.user.id) });
   } catch (error) {

@@ -79,3 +79,14 @@ export async function registerAccount(req, res) {
 }
 export async function logout(req, res) { const session=getSession(req); if(session) await audit(session.userId,"Déconnexion"); res.clearCookie(COOKIE_NAME, { httpOnly: true, sameSite: "strict", path: "/" }); return res.json({ ok: true }); }
 export function requireAuth(req, res, next) { const session = getSession(req); if (session) { req.user = { id: session.userId }; return next(); } return res.status(401).json({ error: "Authentication required" }); }
+export async function requireApiActive(req, res, next) {
+  try {
+    const result = await pool.query("SELECT api_paused FROM user_accounts WHERE id=$1 AND active=TRUE", [req.user.id]);
+    if (!result.rowCount) return res.status(401).json({ error: "Compte indisponible." });
+    if (result.rows[0].api_paused) return res.status(423).json({ error: "Les connexions Etsy et AliExpress sont en pause pour ce compte.", paused: true });
+    next();
+  } catch (error) {
+    console.error("API pause check failed:", error.message);
+    res.status(503).json({ error: "Impossible de vérifier l’état des connexions API." });
+  }
+}
