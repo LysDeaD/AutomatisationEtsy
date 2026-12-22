@@ -6,11 +6,15 @@ Dashboard HTML/CSS/JavaScript with a Node.js/Express backend and Neon PostgreSQL
 
 1. Install Node.js (LTS).
 2. In this directory run `npm install`.
-3. Set `DATABASE_URL` in the environment.
+3. Set `DATABASE_URL`, `ADMIN_PASSWORD`, and `AUTH_SECRET` in the environment.
 4. Run `npm start` and open `http://localhost:3000`.
+
+Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`.
 
 ## Neon schema
 
-Open the Neon SQL Editor for the project and run `server/db/migrations/001_initial_schema.sql` once. It creates empty tables for shops, products, suppliers, orders, disputes, automation rules, shop settings, and activity history. It does not import the dashboard's fictional demo data.
+Run `server/db/migrations/001_initial_schema.sql` in the Neon SQL Editor once.
 
-Render reads `DATABASE_URL` from the service's environment. Keep the connection string out of GitHub and browser-side code.
+## Render environment
+
+Set `DATABASE_URL` to the Neon pooled connection string. Set `ADMIN_PASSWORD` to a unique administrator password. Set `AUTH_SECRET` to the generated random value. Keep all three out of GitHub and browser-side code.

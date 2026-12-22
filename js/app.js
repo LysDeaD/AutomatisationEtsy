@@ -151,3 +151,50 @@ else if(a=='next'){const o=D.cmd.find(o=>o.num==id),s=ST.indexOf(o.statut);if(pa
 else if(a=='use'){const f=D.four[id];D.prod.find(p=>p.nom==f.produit).f=f.nom;log('Fournisseur choisi : '+f.nom)}
 draw()});
 draw();
+(async function initializeAdminAccess(){
+  const login = $('login');
+  const layout = $('appLayout');
+  try {
+    const response = await fetch('/api/auth/status');
+    const status = await response.json();
+    if (status.authenticated) {
+      layout.hidden = false;
+      login.hidden = true;
+    } else {
+      layout.hidden = true;
+      login.hidden = false;
+    }
+  } catch {
+    layout.hidden = true;
+    login.hidden = false;
+    $('loginError').textContent = 'Impossible de joindre le serveur. Réessayez dans un instant.';
+  }
+
+  $('loginForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    button.disabled = true;
+    $('loginError').textContent = '';
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: $('adminPassword').value })
+      });
+      if (!response.ok) {
+        const result = await response.json();
+        throw new Error(result.error || 'Connexion impossible');
+      }
+      location.reload();
+    } catch (error) {
+      $('loginError').textContent = error.message;
+      button.disabled = false;
+    }
+  });
+
+  $('logoutBtn').addEventListener('click', async () => {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    location.reload();
+  });
+})();
+

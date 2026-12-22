@@ -5,6 +5,7 @@ import apiRouter from "./routes/api.js";
 
 const app = express();
 const port = process.env.PORT || 3000;
+app.set("trust proxy", 1);
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 app.use(express.json());
@@ -19,3 +20,5 @@ app.get("/", (_req, res) => res.sendFile(path.join(projectDir, "index.html")));
 app.listen(port, "0.0.0.0", () => {
   console.log(`Server listening on port ${port}`);
 });
+
+
