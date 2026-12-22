@@ -62,6 +62,7 @@ sav:['SAV & avis',()=>sec('Messages clients')+table(['Client','Message','Répons
 auto:['Automatisations',()=>sec('Règles','rules',B('Exécuter maintenant','run'))+table(['Règle','Action','Valeur','Message','État','Actions'],D.rules.map((r,i)=>row(r.actif=='Oui'?'ok':'warn',[esc(r.nom),r.type,esc(r.valeur),esc(r.message),badge(r.actif=='Oui'?'Active':'Inactive',r.actif=='Oui'?'ok':'warn'),acts('rules',i)])))],
 alerts:['Alertes',()=>sec('Alertes actives')+problems()+sec('Canaux',0,B('Envoyer un test','test'))+table(['Canal','Adresse ou webhook','Actif'],Object.entries(chan).map(([k,v])=>[k,`<input class="input-mini" style="width:240px" data-hook="${k}" value="${esc(hooks[k])}">`,sw(k,v)]))],
 admin:['Administration',()=>sec("Journal d'audit",0,B('Se déconnecter','out'))+table(['Quand','Qui','Action'],J.map(j=>j.map(esc)))+sec('Connexions')+table(['Quand','Événement'],C)]};
+V.integrations=['Connexions API',()=>sec('AliExpress — identifiants du compte')+`<div class="card"><p id="aliSettingsState" class="note">Vérification de la configuration…</p><p>Les identifiants seront chiffrés avant leur enregistrement. Ils ne seront plus affichés après sauvegarde.</p><label>App Key<br><input id="aliAppKey" class="input-mini" autocomplete="off"></label><p><label>App Secret<br><input id="aliAppSecret" class="input-mini" type="password" autocomplete="new-password"></label></p><p><label>Access Token<br><input id="aliAccessToken" class="input-mini" type="password" autocomplete="new-password"></label></p><p><button class="btn primary" data-a="saveAliSettings">Enregistrer les identifiants</button> <button class="btn" data-a="deleteAliSettings">Supprimer ma configuration</button></p><p class="note">Laisse les champs vides tant que tu veux utiliser le mode simulation.</p></div>`];
 
 // --- Modules complémentaires de démonstration ---
 const baseData=JSON.parse(JSON.stringify(D));
@@ -117,7 +118,8 @@ $('storeSelect').addEventListener('change',async e=>{
 });
 
 function sim(){if(!$('sv'))return;const m=marge(+$('sv').value,+$('sc').value);$('res').innerHTML=badge(eur(m.n)+' ('+m.pc.toFixed(1)+' %)',m.pc<seuil()?'bad':'ok')}
-function draw(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.v==view));$('title').textContent=V[view][0];$('main').innerHTML=V[view][1]();$('pauseBtn').textContent=paused?'Reprendre le bot':'Mettre le bot en pause';window.htmx&&htmx.process($('main'));sim();storeSwitch()}
+function draw(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.v==view));$('title').textContent=V[view][0];$('main').innerHTML=V[view][1]();$('pauseBtn').textContent=paused?'Reprendre le bot':'Mettre le bot en pause';window.htmx&&htmx.process($('main'));sim();storeSwitch();if(view==='integrations')loadAliSettings()}
+async function loadAliSettings(){const state=$('aliSettingsState');try{const r=await fetch('/api/integrations/aliexpress'),d=await r.json();if(!r.ok)throw Error(d.error||'État indisponible');state.textContent=d.configured?'Identifiants AliExpress enregistrés pour ce compte.':'Aucun identifiant enregistré : la recherche utilisera la simulation.'}catch(e){state.textContent=e.message}}
 function run(){let n=0;const act=t=>{n++;log(t,'Bot')};
 D.rules.filter(r=>r.actif=='Oui').forEach(r=>{const t=TY.indexOf(r.type);
 if(t==0&&!paused)late().forEach(o=>{o.statut=ST[1];act('Commande #'+o.num+' passée')});
@@ -175,6 +177,9 @@ document.addEventListener('click',async e=>{const target=e.target.closest('[data
 if(b.id=='themeToggle')return theme(document.documentElement.dataset.theme=='dark'?'light':'dark');
 if(v){view=v;return draw()}
 if(!a)return;const[k,i]=(id||'').split(':');
+if(a==='saveAliSettings'||a==='deleteAliSettings'){
+  try{const response=await fetch('/api/integrations/aliexpress',{method:a==='saveAliSettings'?'PUT':'DELETE',headers:{'Content-Type':'application/json'},body:a==='saveAliSettings'?JSON.stringify({appKey:$('aliAppKey').value,appSecret:$('aliAppSecret').value,accessToken:$('aliAccessToken').value}):undefined});const result=await response.json();if(!response.ok)throw Error(result.error||'Échec de la configuration');$('aliAppKey').value='';$('aliAppSecret').value='';$('aliAccessToken').value='';await loadAliSettings();alert(a==='saveAliSettings'?'Identifiants enregistrés et chiffrés pour ce compte.':'Configuration AliExpress supprimée.');}catch(error){alert(error.message)}return;
+}
 if(a=='edit')return form(k,+i);
 if(a=='close')return $('dlg').close();
 if(a==='lookupAli'){
