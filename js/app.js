@@ -126,7 +126,7 @@ if(t==2&&r.valeur!=='')D.four.forEach(f=>{if(f.bloque=='Non'&&+f.lit>+r.valeur){
 if(t==3)D.prod.filter(p=>mg(p).pc<+r.valeur).forEach(p=>act('Alerte marge : '+p.nom));
 if(t==4&&r.valeur)D.msg.forEach(m=>{if(!m.rep&&m.texte.toLowerCase().includes(r.valeur.toLowerCase())){m.rep=r.message;act('Réponse à '+m.client)}})});
 log(n+' action(s) simulée(s)','Bot')}
-function form(k,i){edit={k,i};const o=D[k][i]||{};$('fields').innerHTML=SC[k].map(([key,l,t])=>{const opts=typeof t=='function'?t():Array.isArray(t)?t:0,v=esc(o[key]);return`<label>${l}${opts?`<select class="input-mini" name="${key}">${opts.map(x=>`<option ${x==o[key]?'selected':''}>${esc(x)}</option>`).join('')}</select>`:t=='area'?`<textarea class="input-mini" name="${key}" rows="3">${v}</textarea>`:`<input class="input-mini" name="${key}" type="${t||'text'}" step="any" value="${v}" ${/url|img|message|valeur/.test(key)?'':'required'}>`}</label>`}).join('');$('dlg').showModal()}
+function form(k,i){edit={k,i};const o=D[k][i]||{};$('fields').innerHTML=SC[k].map(([key,l,t])=>{const opts=typeof t=='function'?t():Array.isArray(t)?t:0,v=esc(o[key]);return`<label>${l}${opts?`<select class="input-mini" name="${key}">${opts.map(x=>`<option ${x==o[key]?'selected':''}>${esc(x)}</option>`).join('')}</select>`:t=='area'?`<textarea class="input-mini" name="${key}" rows="3">${v}</textarea>`:`<input class="input-mini" name="${key}" type="${t||'text'}" step="any" value="${v}" ${/url|img|message|valeur/.test(key)?'':'required'}>`}</label>`}).join('');if(k==='four')$('fields').insertAdjacentHTML('beforeend','<p><button class="btn small" type="button" data-a="lookupAli">Récupérer les infos AliExpress</button> <span id="aliLookupStatus" class="note"></span></p>');$('dlg').showModal()}
 $('f').addEventListener('submit',async e=>{
   e.preventDefault();
   const{k,i}=edit,v=Object.fromEntries(new FormData($('f')));
@@ -170,12 +170,28 @@ let t0='light';try{t0=localStorage.getItem('dc_theme')||'light'}catch(e){}theme(
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-v][role=link]:not(button)')){e.preventDefault();view=e.target.dataset.v;draw()}});
 document.addEventListener('input',sim);
 document.addEventListener('change',e=>{const t=e.target,{k,fee,hook}=t.dataset;if(k){chan[k]=t.checked;log('Canal modifié : '+k)}else if(fee){fees[fee]=+t.value;log('Frais modifié : '+fee);draw()}else if(hook)hooks[hook]=t.value});
-document.addEventListener('click',e=>{const target=e.target.closest('[data-v]');if(target&&!target.matches('button.nav-item')){view=target.dataset.v;draw();return}const b=e.target.closest('button');if(!b)return;const{a,id,v}=b.dataset;
+document.addEventListener('click',async e=>{const target=e.target.closest('[data-v]');if(target&&!target.matches('button.nav-item')){view=target.dataset.v;draw();return}const b=e.target.closest('button');if(!b)return;const{a,id,v}=b.dataset;
 if(b.id=='themeToggle')return theme(document.documentElement.dataset.theme=='dark'?'light':'dark');
 if(v){view=v;return draw()}
 if(!a)return;const[k,i]=(id||'').split(':');
 if(a=='edit')return form(k,+i);
 if(a=='close')return $('dlg').close();
+if(a==='lookupAli'){
+  const url=$('fields').querySelector('[name="url"]').value.trim(),status=$('aliLookupStatus');
+  if(!url){status.textContent='Colle d’abord le lien AliExpress.';return}
+  const button=b;button.disabled=true;status.textContent='Lecture du produit…';
+  try{
+    const response=await fetch(`/api/shops/${activeShopId}/suppliers/lookup`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});
+    const result=await response.json();if(!response.ok)throw new Error(result.error||'Lecture AliExpress impossible');
+    $('fields').querySelector('[name="nom"]').value=result.name||'';
+    if(result.price!==null)$('fields').querySelector('[name="prix"]').value=Number(result.price).toFixed(2);
+    if(result.deliveryDays)$('fields').querySelector('[name="jours"]').value=result.deliveryDays;
+    if(result.image)$('fields').querySelector('[name="img"]').value=result.image;
+    status.textContent=`Infos récupérées (${result.currency}${result.skuCount?`, ${result.skuCount} variante(s)`:''}). Vérifie le prix et la variante avant d’enregistrer.`;
+  }catch(error){status.textContent=error.message}
+  finally{button.disabled=false}
+  return;
+}
 if(a=='copy'){navigator.clipboard?.writeText(D.tpl[id].texte);b.textContent='Copié';return}
 if(a=='test'){b.textContent='Test simulé';return}
 if(a=='in'||a=='out'){$('login').hidden=a=='in';C.unshift([now(),a=='in'?'Connexion (démo)':'Déconnexion']);return draw()}

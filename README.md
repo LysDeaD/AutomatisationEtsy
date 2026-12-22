@@ -37,4 +37,6 @@ Order synchronization uses the Etsy `transactions_r` permission. If the current 
 
 ## Supplier records
 
-Supplier records are entered manually for each imported product and stored in Neon. The dashboard can save the supplier name, AliExpress link, item and shipping prices, delivery estimate, dispute rate, and selected supplier. This does not connect to AliExpress or place orders automatically.
+Supplier records are stored in Neon. In the supplier form, paste an AliExpress product URL and click **Récupérer les infos AliExpress** to prefill the seller, lowest returned SKU price, first image, and delivery estimate. Check the exact variant, shipping price, and destination before saving. AliExpress does not provide our dispute-rate field through this lookup, so that remains manual. This lookup does not place orders.
+
+For the official product lookup, set `ALIEXPRESS_APP_KEY`, `ALIEXPRESS_APP_SECRET`, and `ALIEXPRESS_ACCESS_TOKEN` in Render. The access token is an authorized AliExpress session token, not the Etsy token. Optional defaults are `ALIEXPRESS_SHIP_TO_COUNTRY` (`FR`), `ALIEXPRESS_TARGET_CURRENCY` (`EUR`), and `ALIEXPRESS_TARGET_LANGUAGE` (`FR`). Keep these values in Render, never in the browser or Git. Access tokens expire; renew the token and update the Render environment variable when AliExpress requires reauthorization.

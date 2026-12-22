@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { pool } from "../db/index.js";
+import { lookupAliExpressProduct } from "../aliexpress/product.js";
 
 const router = Router();
 const asPositiveId = value => /^\d+$/.test(String(value)) && Number(value) > 0;
@@ -154,6 +155,20 @@ router.get("/shops/:shopId/suppliers", async (req, res) => {
   } catch (error) {
     console.error("List suppliers failed:", error.message);
     res.status(500).json({ error: "Could not load suppliers" });
+  }
+});
+
+router.post("/shops/:shopId/suppliers/lookup", async (req, res) => {
+  if (!asPositiveId(req.params.shopId)) return res.status(400).json({ error: "Invalid shop ID" });
+  const productUrl = String(req.body?.url || "").trim();
+  if (!productUrl || productUrl.length > 2000) return res.status(400).json({ error: "Provide an AliExpress product URL" });
+  try {
+    const shop = await pool.query("SELECT id FROM shops WHERE id=$1", [req.params.shopId]);
+    if (!shop.rowCount) return res.status(404).json({ error: "Shop not found" });
+    res.json(await lookupAliExpressProduct(productUrl));
+  } catch (error) {
+    console.error("AliExpress product lookup failed:", error.message);
+    res.status(502).json({ error: error.message || "Could not read the AliExpress product" });
   }
 });
 
