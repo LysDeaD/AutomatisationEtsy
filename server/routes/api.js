@@ -27,6 +27,7 @@ router.put("/integrations/aliexpress", async (req, res) => {
   catch(error){console.error("AliExpress settings save failed:",error.message);res.status(500).json({error:"Impossible d’enregistrer les identifiants chiffrés; vérifie la clé Render et la migration 007."});}
 });
 router.delete("/integrations/aliexpress", async (req,res)=>{try{await pool.query("DELETE FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]);res.json({ok:true});}catch(error){console.error("AliExpress settings delete failed:",error.message);res.status(500).json({error:"Suppression impossible"});}});
+router.get("/audit", async (req,res)=>{try{const result=await pool.query("SELECT l.created_at,l.action,u.display_name AS user FROM user_audit_log l LEFT JOIN user_accounts u ON u.id=l.user_account_id WHERE l.user_account_id=$1 ORDER BY l.id DESC LIMIT 200",[req.user.id]);res.json(result.rows);}catch(error){console.error("Audit read failed:",error.message);res.status(500).json({error:"Journal indisponible; applique la migration 010."});}});
 
 router.get("/health/db", async (_req, res) => {
   try {

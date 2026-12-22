@@ -218,15 +218,16 @@ export async function syncActiveListings(shopId) {
     for (const listing of listingsToSave) {
       await client.query(
         `INSERT INTO products
-           (shop_id, name, sale_price, sales_count, etsy_listing_id, etsy_listing_state, etsy_listing_url)
-         VALUES ($1, $2, $3, 0, $4, $5, $6)
+           (shop_id, name, sale_price, sales_count, etsy_listing_id, etsy_listing_state, etsy_listing_url, etsy_views)
+         VALUES ($1, $2, $3, 0, $4, $5, $6, $7)
          ON CONFLICT (shop_id, etsy_listing_id) WHERE etsy_listing_id IS NOT NULL
          DO UPDATE SET name = EXCLUDED.name, sale_price = EXCLUDED.sale_price,
            etsy_listing_state = EXCLUDED.etsy_listing_state, etsy_listing_url = EXCLUDED.etsy_listing_url,
+           etsy_views = EXCLUDED.etsy_views,
            updated_at = NOW()`,
         [shopId, String(listing.title || `Etsy listing ${listing.listing_id}`).slice(0, 200),
          listingPrice(listing.price), String(listing.listing_id), String(listing.state || "active"),
-         listing.url || null]
+         listing.url || null, Number.isFinite(Number(listing.views)) ? Number(listing.views) : null]
       );
     }
     await client.query("COMMIT");

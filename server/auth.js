@@ -5,6 +5,7 @@ import { pool } from "./db/index.js";
 const scrypt = promisify(scryptCallback);
 const COOKIE_NAME = "dc_session";
 const SESSION_SECONDS = 60 * 60 * 8;
+async function audit(userId, action) { try { await pool.query("INSERT INTO user_audit_log(user_account_id,action) VALUES($1,$2)",[userId,action]); } catch(error) { console.error("Audit write failed:",error.message); } }
 
 function signature(value) {
   const secret = process.env.AUTH_SECRET;
@@ -58,7 +59,7 @@ export async function createFirstAccount(req, res) {
     const count = await client.query("SELECT COUNT(*)::int AS count FROM user_accounts");
     if (count.rows[0].count) { await client.query("ROLLBACK"); return res.status(409).json({ error: "Le compte initial existe déjà. Connecte-toi." }); }
     const result = await client.query("INSERT INTO user_accounts(email,display_name,password_hash) VALUES($1,$2,$3) RETURNING id", [email, name, await hashPassword(password)]);
-    await client.query("COMMIT"); setSession(req, res, result.rows[0].id); return res.status(201).json({ ok: true });
+    await client.query("COMMIT"); await audit(result.rows[0].id,"Compte créé"); setSession(req, res, result.rows[0].id); return res.status(201).json({ ok: true });
   } catch (error) { await client.query("ROLLBACK"); console.error("Initial account setup failed:", error.message); return res.status(500).json({ error: "Création du compte impossible" }); }
   finally { client.release(); }
 }
@@ -67,14 +68,14 @@ export async function login(req, res) {
   try {
     const result = await pool.query("SELECT id,password_hash FROM user_accounts WHERE email=$1 AND active=TRUE", [email]);
     if (!result.rowCount || !(await verifyPassword(password, result.rows[0].password_hash))) return res.status(401).json({ error: "Courriel ou mot de passe incorrect" });
-    setSession(req, res, result.rows[0].id); return res.json({ ok: true });
+    await audit(result.rows[0].id,"Connexion réussie"); setSession(req, res, result.rows[0].id); return res.json({ ok: true });
   } catch (error) { console.error("Login failed:", error.message); return res.status(503).json({ error: "Connexion indisponible" }); }
 }
 export async function registerAccount(req, res) {
   const name=String(req.body?.name||"").trim(), email=String(req.body?.email||"").trim().toLowerCase(), password=String(req.body?.password||"");
   if(!name||name.length>120||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||password.length<12||password.length>256) return res.status(400).json({error:"Indique un nom, un courriel valide et un mot de passe de 12 caractères minimum."});
-  try { const result=await pool.query("INSERT INTO user_accounts(email,display_name,password_hash) VALUES($1,$2,$3) RETURNING id",[email,name,await hashPassword(password)]); setSession(req,res,result.rows[0].id); return res.status(201).json({ok:true}); }
+  try { const result=await pool.query("INSERT INTO user_accounts(email,display_name,password_hash) VALUES($1,$2,$3) RETURNING id",[email,name,await hashPassword(password)]); await audit(result.rows[0].id,"Compte créé"); setSession(req,res,result.rows[0].id); return res.status(201).json({ok:true}); }
   catch(error){ if(error.code==="23505")return res.status(409).json({error:"Un compte utilise déjà ce courriel."}); console.error("Account registration failed:",error.message); return res.status(503).json({error:"Création du compte impossible"}); }
 }
-export function logout(_req, res) { res.clearCookie(COOKIE_NAME, { httpOnly: true, sameSite: "strict", path: "/" }); return res.json({ ok: true }); }
+export async function logout(req, res) { const session=getSession(req); if(session) await audit(session.userId,"Déconnexion"); res.clearCookie(COOKIE_NAME, { httpOnly: true, sameSite: "strict", path: "/" }); return res.json({ ok: true }); }
 export function requireAuth(req, res, next) { const session = getSession(req); if (session) { req.user = { id: session.userId }; return next(); } return res.status(401).json({ error: "Authentication required" }); }
