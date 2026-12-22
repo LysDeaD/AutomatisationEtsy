@@ -145,20 +145,41 @@ if(t==1)D.prod.forEach(p=>{const b=best(p);if(b&&p.f!=b.nom){p.f=b.nom;act(p.nom
 if(t==2)D.prod.filter(p=>mg(p).pc<+r.valeur).forEach(p=>act('Alerte marge : '+p.nom));
 if(t==3&&r.valeur)D.msg.forEach(m=>{if(!m.rep&&m.texte.toLowerCase().includes(r.valeur.toLowerCase())){m.rep=r.message;act('Réponse à '+m.client)}})});
 log(n+' action(s) simulée(s)','Bot')}
-function form(k,i){edit={k,i,simulated:Boolean(D[k][i]?.simulated)};const o=D[k][i]||{};$('fields').innerHTML=SC[k].map(([key,l,t])=>{const opts=typeof t=='function'?t():Array.isArray(t)?t:0,v=esc(o[key]);return`<label>${l}${opts?`<select class="input-mini" name="${key}">${opts.map(x=>`<option ${x==o[key]?'selected':''}>${esc(x)}</option>`).join('')}</select>`:t=='area'?`<textarea class="input-mini" name="${key}" rows="3">${v}</textarea>`:`<input class="input-mini" name="${key}" type="${t||'text'}" step="any" value="${v}" ${/url|img|message|valeur/.test(key)?'':'required'}>`}</label>`}).join('');if(k==='four')$('fields').insertAdjacentHTML('beforeend',`<p><button class="btn small" type="button" data-a="lookupAli" ${paused?'disabled':''}>${paused?'API en pause':'Récupérer les infos AliExpress'}</button> <span id="aliLookupStatus" class="note"></span></p>`);$('dlg').showModal()}
+function form(k,i){
+  edit={k,i,simulated:Boolean(D[k][i]?.simulated)};const o=D[k][i]||{};
+  if(k==='prod'&&i<0){
+    $('fields').innerHTML=`<h2>Créer un brouillon de produit Etsy</h2><p class="note">Le brouillon sera créé sur Etsy puis ajouté à Neon. Il ne sera pas publié et ne contiendra pas encore de photo; ajoute l’image et vérifie la fiche dans Etsy avant publication.</p><label>Titre Etsy<br><input class="input-mini" name="nom" maxlength="140" required></label><label>Description<br><textarea class="input-mini" name="description" rows="5" maxlength="5000" required></textarea></label><label>Prix de vente (${esc(liveShops.find(shop=>Number(shop.id)===activeShopId)?.currency||'devise de la boutique')})<br><input class="input-mini" name="v" type="number" min="0.01" step="0.01" required></label><label>Quantité<br><input class="input-mini" name="quantity" type="number" min="0" max="999" step="1" value="1" required></label><label>Catégorie Etsy<br><input class="input-mini" name="taxonomyId" id="etsyTaxonomyId" type="text" inputmode="numeric" pattern="[0-9]+" list="etsyTaxonomyOptions" required><datalist id="etsyTaxonomyOptions"></datalist></label><label>Profil d’expédition<br><select class="input-mini" name="shippingProfileId" id="etsyShippingProfile" required><option value="">Chargement des profils…</option></select></label><label>Profil de traitement<br><select class="input-mini" name="readinessStateId" id="etsyReadinessProfile" required><option value="">Chargement des profils…</option></select></label><label>Qui a fabriqué l’article ?<br><select class="input-mini" name="whoMade" required><option value="i_did">Je l’ai fabriqué</option><option value="someone_else">Quelqu’un d’autre l’a fabriqué</option><option value="collective">Un membre de mon collectif l’a fabriqué</option></select></label><label>Quand a-t-il été fabriqué ?<br><select class="input-mini" name="whenMade" required><option value="made_to_order">Fabriqué sur commande</option><option value="2020_2026">2020–2026</option><option value="2010_2019">2010–2019</option><option value="2007_2009">2007–2009</option><option value="before_2007">Avant 2007</option><option value="2000_2006">2000–2006</option><option value="1990s">Années 1990</option><option value="1980s">Années 1980</option><option value="1970s">Années 1970</option><option value="1960s">Années 1960</option><option value="1950s">Années 1950</option><option value="1940s">Années 1940</option><option value="1930s">Années 1930</option><option value="1920s">Années 1920</option><option value="1910s">Années 1910</option><option value="1900s">Années 1900</option><option value="1800s">Années 1800</option><option value="1700s">Années 1700</option><option value="before_1700">Avant 1700</option></select></label><p id="etsyListingOptionsStatus" class="note" role="status">Chargement des catégories et profils Etsy…</p>`;
+    $('dlg').showModal();loadEtsyListingOptionsForForm();return;
+  }
+  $('fields').innerHTML=SC[k].map(([key,l,t])=>{const opts=typeof t=='function'?t():Array.isArray(t)?t:0,v=esc(o[key]);return`<label>${l}${opts?`<select class="input-mini" name="${key}">${opts.map(x=>`<option ${x==o[key]?'selected':''}>${esc(x)}</option>`).join('')}</select>`:t=='area'?`<textarea class="input-mini" name="${key}" rows="3">${v}</textarea>`:`<input class="input-mini" name="${key}" type="${t||'text'}" step="any" value="${v}" ${/url|img|message|valeur/.test(key)?'':'required'}>`}</label>`}).join('');if(k==='four')$('fields').insertAdjacentHTML('beforeend',`<p><button class="btn small" type="button" data-a="lookupAli" ${paused?'disabled':''}>${paused?'API en pause':'Récupérer les infos AliExpress'}</button> <span id="aliLookupStatus" class="note"></span></p>`);$('dlg').showModal()
+}
+async function loadEtsyListingOptionsForForm(){
+  const status=$('etsyListingOptionsStatus');
+  try{
+    const response=await fetch(`/api/shops/${activeShopId}/etsy-listing-options`),options=await response.json();
+    if(!response.ok)throw Error(options.error||'Impossible de lire les profils Etsy');
+    const shipping=$('etsyShippingProfile'),readiness=$('etsyReadinessProfile'),taxonomy=$('etsyTaxonomyOptions');
+    if(!shipping||!readiness||!taxonomy)return;
+    shipping.replaceChildren(new Option('Choisir un profil d’expédition',''),...options.shippingProfiles.map(item=>new Option(item.name,item.id)));
+    readiness.replaceChildren(new Option('Choisir un profil de traitement',''),...options.readinessProfiles.map(item=>new Option(item.name,item.id)));
+    taxonomy.innerHTML=options.categories.map(item=>`<option value="${esc(item.id)}" label="${esc(item.name)}"></option>`).join('');
+    status.textContent=`${options.categories.length} catégories Etsy et ${options.shippingProfiles.length} profils d’expédition chargés. Choisis une catégorie dans la liste en saisissant son nom ou son identifiant.`;
+  }catch(error){if(status)status.textContent=error.message}
+}
 $('f').addEventListener('submit',async e=>{
   e.preventDefault();
   const{k,i}=edit,v=Object.fromEntries(new FormData($('f')));
   if(k==='prod'&&activeShopId){
-    const body={name:v.nom,salePrice:Number(v.v),salesCount:Number(v.ventes),demandScore:v.dem===''?null:Number(v.dem),competitionScore:v.conc===''?null:Number(v.conc)};
+    const creating=i<0;
+    const body=creating?{title:v.nom,description:v.description,price:Number(v.v),quantity:Number(v.quantity),taxonomyId:v.taxonomyId,shippingProfileId:v.shippingProfileId,readinessStateId:v.readinessStateId,whoMade:v.whoMade,whenMade:v.whenMade}:{name:v.nom,salePrice:Number(v.v),salesCount:Number(v.ventes),demandScore:v.dem===''?null:Number(v.dem),competitionScore:v.conc===''?null:Number(v.conc)};
     try{
       const existing=D.prod[i];
-      const url=existing?`/api/shops/${activeShopId}/products/${existing.id}`:`/api/shops/${activeShopId}/products`;
-      const response=await fetch(url,{method:existing?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const url=creating?`/api/shops/${activeShopId}/etsy-listings`:`/api/shops/${activeShopId}/products/${existing.id}`;
+      const response=await fetch(url,{method:creating?'POST':'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const result=await response.json();
-      if(!response.ok)throw new Error(result.error||'Échec de l’enregistrement');
+      if(!response.ok)throw new Error(result.error||(creating?'Création du brouillon Etsy impossible':'Échec de l’enregistrement'));
       await loadLiveProducts();
-      log((existing?'Modification : ':'Ajout : ')+result.nom);
+      log((creating?'Brouillon Etsy créé : ':'Modification : ')+result.nom);
       $('dlg').close();draw();
     }catch(error){alert(error.message)}
     return;

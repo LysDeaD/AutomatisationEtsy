@@ -267,6 +267,62 @@ export async function syncActiveListings(shopId) {
   }
 }
 
+export async function getEtsyListingOptions(shopId) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  const token = await validAccessToken(shopId);
+  const etsyShopId = connection.rows[0].external_shop_id;
+  const [shipping, readiness, taxonomy] = await Promise.all([
+    etsyFetch(`${API_BASE}/application/shops/${etsyShopId}/shipping-profiles?limit=100`, token),
+    etsyFetch(`${API_BASE}/application/shops/${etsyShopId}/readiness-state-definitions?limit=100`, token),
+    etsyFetch(`${API_BASE}/application/seller-taxonomy/nodes`, token),
+  ]);
+  const categories = [];
+  const visit = (nodes, parents = []) => {
+    for (const node of Array.isArray(nodes) ? nodes : []) {
+      const name = String(node.name || "").trim();
+      const path = name ? [...parents, name] : parents;
+      const children = Array.isArray(node.children) ? node.children : [];
+      if (children.length) visit(children, path);
+      else if (node.taxonomy_id != null || node.id != null) categories.push({ id: String(node.taxonomy_id ?? node.id), name: path.join(" › ") });
+    }
+  };
+  visit(taxonomy.results || taxonomy);
+  return {
+    shippingProfiles: (shipping.results || []).filter(item => !item.is_deleted).map(item => ({ id: String(item.shipping_profile_id), name: String(item.title || `Profil ${item.shipping_profile_id}`) })),
+    readinessProfiles: (readiness.results || []).map(item => ({ id: String(item.readiness_state_id), name: `${item.readiness_state === "ready_to_ship" ? "Prêt à expédier" : "Fabriqué sur commande"} · ${item.min_processing_days ?? item.min_processing_time ?? "?"}-${item.max_processing_days ?? item.max_processing_time ?? "?"} jours` })),
+    categories,
+  };
+}
+
+export async function createEtsyDraftListing(shopId, input) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id,c.scopes FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  if (!connection.rows[0].scopes.includes("listings_w")) throw new Error("Autorise listings_w en reconnectant Etsy pour créer une annonce.");
+  const token = await validAccessToken(shopId);
+  const body = new URLSearchParams({
+    quantity: String(input.quantity),
+    title: input.title,
+    description: input.description,
+    price: String(input.price),
+    who_made: input.whoMade,
+    when_made: input.whenMade,
+    taxonomy_id: String(input.taxonomyId),
+    shipping_profile_id: String(input.shippingProfileId),
+    readiness_state_id: String(input.readinessStateId),
+  });
+  const result = await etsyFetch(`${API_BASE}/application/shops/${connection.rows[0].external_shop_id}/listings`, token, { method: "POST", body });
+  const listingId = result.listing_id;
+  if (!listingId) throw new Error("Etsy a répondu sans identifiant d’annonce.");
+  return { listingId: String(listingId), listingUrl: `https://www.etsy.com/listing/${listingId}`, state: String(result.state || "draft") };
+}
+
 // Etsy sends notifications for individual objects. Fetch the authoritative current
 // object instead of trusting the small webhook payload to contain every field.
 export async function processEtsyWebhook(payload) {

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
 import { decryptSecret } from "../secrets.js";
-import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices } from "../etsy/oauth.js";
+import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingOptions, createEtsyDraftListing } from "../etsy/oauth.js";
 import { requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
 
@@ -72,6 +72,49 @@ router.get("/shops/:shopId/products", async (req, res) => {
   } catch (error) {
     console.error("List products failed:", error.message);
     res.status(500).json({ error: "Could not load products" });
+  }
+});
+
+router.get("/shops/:shopId/etsy-listing-options", requireApiActive, async (req, res) => {
+  try { res.json(await getEtsyListingOptions(req.params.shopId)); }
+  catch (error) {
+    console.error("Etsy listing options read failed:", error.message);
+    res.status(502).json({ error: error.message || "Impossible de charger les catégories et profils Etsy." });
+  }
+});
+
+router.post("/shops/:shopId/etsy-listings", requireApiActive, async (req, res) => {
+  const title = String(req.body?.title || "").trim();
+  const description = String(req.body?.description || "").trim();
+  const price = Number(req.body?.price);
+  const quantity = Number(req.body?.quantity);
+  const taxonomyId = String(req.body?.taxonomyId || "");
+  const shippingProfileId = String(req.body?.shippingProfileId || "");
+  const readinessStateId = String(req.body?.readinessStateId || "");
+  const whoMade = String(req.body?.whoMade || "");
+  const whenMade = String(req.body?.whenMade || "");
+  const validWhenMade = new Set(["made_to_order","2020_2026","2010_2019","2007_2009","before_2007","2000_2006","1990s","1980s","1970s","1960s","1950s","1940s","1930s","1920s","1910s","1900s","1800s","1700s","before_1700"]);
+  if (!title || title.length > 140 || !description || description.length > 5000 || !Number.isFinite(price) || price <= 0 || !Number.isInteger(quantity) || quantity < 0 || quantity > 999 || !/^\d+$/.test(taxonomyId) || !/^\d+$/.test(shippingProfileId) || !/^\d+$/.test(readinessStateId) || !["i_did","someone_else","collective"].includes(whoMade) || !validWhenMade.has(whenMade)) {
+    return res.status(400).json({ error: "Vérifie le titre, la description, le prix, le stock, la catégorie et les profils Etsy." });
+  }
+  try {
+    const listing = await createEtsyDraftListing(req.params.shopId, { title, description, price, quantity, taxonomyId, shippingProfileId, readinessStateId, whoMade, whenMade });
+    let product;
+    try {
+      product = await pool.query(
+        `INSERT INTO products (shop_id,name,sale_price,sales_count,etsy_listing_id,etsy_listing_state,etsy_listing_url,etsy_quantity,etsy_out_of_stock)
+         VALUES ($1,$2,$3,0,$4,$5,$6,$7,$8) RETURNING id,name AS nom,sale_price AS v,sales_count AS ventes,etsy_listing_id,etsy_listing_state,etsy_listing_url,etsy_quantity,etsy_out_of_stock`,
+        [req.params.shopId, title, price, listing.listingId, listing.state, listing.listingUrl, quantity, quantity === 0]
+      );
+    } catch (databaseError) {
+      console.error("Etsy draft created but local product save failed:", databaseError.message);
+      return res.status(502).json({ error: `Le brouillon Etsy #${listing.listingId} est créé, mais son enregistrement local a échoué. Synchronise ou importe l’annonce depuis Etsy.` });
+    }
+    await logUserAction(req.user.id, `Brouillon Etsy créé : « ${title} » (annonce #${listing.listingId}).`, req.params.shopId);
+    res.status(201).json(product.rows[0]);
+  } catch (error) {
+    console.error("Etsy draft listing creation failed:", error.message);
+    res.status(502).json({ error: error.message || "Etsy n’a pas pu créer le brouillon." });
   }
 });
 
