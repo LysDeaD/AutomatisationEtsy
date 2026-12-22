@@ -1,5 +1,8 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
+import { pool } from "./db/index.js";
 
+const scrypt = promisify(scryptCallback);
 const COOKIE_NAME = "dc_session";
 const SESSION_SECONDS = 60 * 60 * 8;
 
@@ -8,58 +11,64 @@ function signature(value) {
   if (!secret || secret.length < 32) throw new Error("AUTH_SECRET must contain at least 32 characters");
   return createHmac("sha256", secret).update(value).digest("base64url");
 }
-
-function getCookie(req, name) {
-  const raw = req.headers.cookie || "";
-  const entry = raw.split(";").map(part => part.trim()).find(part => part.startsWith(`${name}=`));
-  return entry ? decodeURIComponent(entry.slice(name.length + 1)) : "";
+function getCookie(req) {
+  const entry = (req.headers.cookie || "").split(";").map(part => part.trim()).find(part => part.startsWith(`${COOKIE_NAME}=`));
+  return entry ? decodeURIComponent(entry.slice(COOKIE_NAME.length + 1)) : "";
 }
-
-export function isAuthenticated(req) {
+export function getSession(req) {
   try {
-    const token = getCookie(req, COOKIE_NAME);
-    const [payload, suppliedSignature] = token.split(".");
-    if (!payload || !suppliedSignature) return false;
-    const expected = signature(payload);
-    const a = Buffer.from(suppliedSignature);
-    const b = Buffer.from(expected);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
+    const [payload, supplied] = getCookie(req).split(".");
+    if (!payload || !supplied) return null;
+    const expected = signature(payload), a = Buffer.from(supplied), b = Buffer.from(expected);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
     const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    return data.exp > Math.floor(Date.now() / 1000);
-  } catch {
-    return false;
-  }
+    return data.exp > Math.floor(Date.now() / 1000) ? data : null;
+  } catch { return null; }
 }
-
-export function login(req, res) {
-  const password = process.env.ADMIN_PASSWORD;
-  if (!password || !process.env.AUTH_SECRET || process.env.AUTH_SECRET.length < 32) {
-    return res.status(503).json({ error: "Admin authentication is not configured" });
-  }
-  const supplied = Buffer.from(String(req.body?.password || ""));
-  const expected = Buffer.from(password);
-  const valid = supplied.length === expected.length && timingSafeEqual(supplied, expected);
-  if (!valid) return res.status(401).json({ error: "Mot de passe incorrect" });
-
-  const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS })).toString("base64url");
-  const token = `${payload}.${signature(payload)}`;
-  res.cookie(COOKIE_NAME, token, {
-    httpOnly: true,
-    secure: req.secure,
-    sameSite: "strict",
-    maxAge: SESSION_SECONDS * 1000,
-    path: "/",
-  });
-  return res.json({ ok: true });
+export function isAuthenticated(req) { return Boolean(getSession(req)); }
+function setSession(req, res, userId) {
+  const payload = Buffer.from(JSON.stringify({ userId: Number(userId), exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS })).toString("base64url");
+  res.cookie(COOKIE_NAME, `${payload}.${signature(payload)}`, { httpOnly: true, secure: req.secure, sameSite: "strict", maxAge: SESSION_SECONDS * 1000, path: "/" });
 }
-
-export function logout(_req, res) {
-  res.clearCookie(COOKIE_NAME, { httpOnly: true, sameSite: "strict", path: "/" });
-  return res.json({ ok: true });
+async function hashPassword(password) {
+  const salt = randomBytes(16).toString("base64url");
+  const key = await scrypt(password, salt, 64);
+  return `scrypt$${salt}$${Buffer.from(key).toString("base64url")}`;
 }
-
-export function requireAuth(req, res, next) {
-  if (isAuthenticated(req)) return next();
-  return res.status(401).json({ error: "Authentication required" });
+async function verifyPassword(password, stored) {
+  const [scheme, salt, encoded] = String(stored).split("$");
+  if (scheme !== "scrypt" || !salt || !encoded) return false;
+  const expected = Buffer.from(encoded, "base64url"), actual = Buffer.from(await scrypt(password, salt, expected.length));
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
-
+export async function authStatus(_req, res) {
+  try { const result = await pool.query("SELECT EXISTS(SELECT 1 FROM user_accounts) AS has_users"); res.json({ authenticated: false, setupRequired: !result.rows[0].has_users }); }
+  catch (error) { console.error("Auth status failed:", error.message); res.status(503).json({ authenticated: false, setupRequired: false, error: "Database unavailable" }); }
+}
+export async function createFirstAccount(req, res) {
+  const name = String(req.body?.name || "").trim();
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  const password = String(req.body?.password || "");
+  if (!name || name.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 12 || password.length > 256)
+    return res.status(400).json({ error: "Indique un nom, un courriel valide et un mot de passe de 12 caractères minimum." });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("LOCK TABLE user_accounts IN EXCLUSIVE MODE");
+    const count = await client.query("SELECT COUNT(*)::int AS count FROM user_accounts");
+    if (count.rows[0].count) { await client.query("ROLLBACK"); return res.status(409).json({ error: "Le compte initial existe déjà. Connecte-toi." }); }
+    const result = await client.query("INSERT INTO user_accounts(email,display_name,password_hash) VALUES($1,$2,$3) RETURNING id", [email, name, await hashPassword(password)]);
+    await client.query("COMMIT"); setSession(req, res, result.rows[0].id); return res.status(201).json({ ok: true });
+  } catch (error) { await client.query("ROLLBACK"); console.error("Initial account setup failed:", error.message); return res.status(500).json({ error: "Création du compte impossible" }); }
+  finally { client.release(); }
+}
+export async function login(req, res) {
+  const email = String(req.body?.email || "").trim().toLowerCase(), password = String(req.body?.password || "");
+  try {
+    const result = await pool.query("SELECT id,password_hash FROM user_accounts WHERE email=$1 AND active=TRUE", [email]);
+    if (!result.rowCount || !(await verifyPassword(password, result.rows[0].password_hash))) return res.status(401).json({ error: "Courriel ou mot de passe incorrect" });
+    setSession(req, res, result.rows[0].id); return res.json({ ok: true });
+  } catch (error) { console.error("Login failed:", error.message); return res.status(503).json({ error: "Connexion indisponible" }); }
+}
+export function logout(_req, res) { res.clearCookie(COOKIE_NAME, { httpOnly: true, sameSite: "strict", path: "/" }); return res.json({ ok: true }); }
+export function requireAuth(req, res, next) { const session = getSession(req); if (session) { req.user = { id: session.userId }; return next(); } return res.status(401).json({ error: "Authentication required" }); }

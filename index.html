@@ -7,7 +7,7 @@
     </head>
     <body>
         <div id="login" hidden>
-            <form id="loginForm" class="card"><h3>Connexion administrateur</h3><p><input id="adminPassword" class="input-mini" style="width:220px" type="password" placeholder="Mot de passe administrateur" autocomplete="current-password" required></p><p id="loginError" class="note" role="alert"></p><button class="btn primary" type="submit">Se connecter</button></form>
+            <form id="loginForm" class="card"><h3 id="authTitle">Connexion</h3><label id="authNameWrap" hidden>Nom<br><input id="authName" class="input-mini" autocomplete="name"></label><p><input id="authEmail" class="input-mini" type="email" placeholder="Adresse courriel" autocomplete="username" required></p><p><input id="authPassword" class="input-mini" type="password" placeholder="Mot de passe" autocomplete="current-password" required></p><p id="loginError" class="note" role="alert"></p><button id="authSubmit" class="btn primary" type="submit">Se connecter</button></form>
         </div>
         <dialog id="dlg">
             <form id="f" hx-post="/api/save" hx-swap="none"><div id="fields"></div><button class="btn primary">Enregistrer</button> <button type="button" class="btn" data-a="close">Annuler</button></form>

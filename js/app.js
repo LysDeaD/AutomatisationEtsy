@@ -325,6 +325,7 @@ $('etsyOrdersSync').addEventListener('click',async event=>{
     const response = await fetch('/api/auth/status');
     const status = await response.json();
     authenticated=Boolean(status.authenticated);
+    if(status.setupRequired){$('authTitle').textContent='Créer le premier compte';$('authNameWrap').hidden=false;$('authName').required=true;$('authSubmit').textContent='Créer le compte';}
   } catch {
     $('loginError').textContent = 'Impossible de joindre le serveur. Réessayez dans un instant.';
   }
@@ -343,10 +344,11 @@ $('etsyOrdersSync').addEventListener('click',async event=>{
     button.disabled = true;
     $('loginError').textContent = '';
     try {
-      const response = await fetch('/api/auth/login', {
+      const setup=$('authName').required;
+      const response = await fetch(setup?'/api/auth/setup':'/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: $('adminPassword').value })
+        body: JSON.stringify({ name:$('authName').value, email:$('authEmail').value, password:$('authPassword').value })
       });
       if (!response.ok) {
         const result = await response.json();

@@ -1,12 +1,13 @@
 import { Router } from "express";
-import { isAuthenticated, login, logout, requireAuth } from "../auth.js";
+import { authStatus, createFirstAccount, login, logout, requireAuth, getSession } from "../auth.js";
 import { checkDatabase } from "../db/index.js";
 import catalogRouter from "./catalog.js";
 import etsyRouter from "./etsy.js";
 
 const router = Router();
 
-router.get("/auth/status", (req, res) => res.json({ authenticated: isAuthenticated(req) }));
+router.get("/auth/status", async (req, res) => { const session = getSession(req); if (session) return res.json({ authenticated: true, setupRequired: false }); return authStatus(req, res); });
+router.post("/auth/setup", createFirstAccount);
 router.post("/auth/login", login);
 router.post("/auth/logout", logout);
 router.use("/etsy", etsyRouter);
