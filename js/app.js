@@ -54,13 +54,8 @@ admin:['Administration',()=>sec("Journal d'audit",0,B('Se déconnecter','out'))+
 V.integrations=['Connexions API',()=>sec('AliExpress — identifiants du compte')+`<div class="card"><p id="aliSettingsState" class="note">Vérification de la configuration…</p><p>Les identifiants seront chiffrés avant leur enregistrement. Ils ne seront plus affichés après sauvegarde.</p><label>App Key<br><input id="aliAppKey" class="input-mini" autocomplete="off"></label><p><label>App Secret<br><input id="aliAppSecret" class="input-mini" type="password" autocomplete="new-password"></label></p><p><label>Access Token<br><input id="aliAccessToken" class="input-mini" type="password" autocomplete="new-password"></label></p><p><button class="btn primary" data-a="saveAliSettings">Enregistrer les identifiants</button> <button class="btn" data-a="deleteAliSettings">Supprimer ma configuration</button></p><p class="note">Laisse les champs vides tant que tu veux utiliser le mode simulation.</p></div>`];
 V.marketprices=['Prix & remises par pays',()=>sec('Prix relevés et remise cible par marché')+table(['Produit','Fournisseur','Pays','Prix actuel','Prix précédent','Remise AliExpress','Remise cible','Action'],D.four.flatMap(f=>(f.marketData||[]).map(m=>[esc(f.produit),esc(f.nom),esc(m.country),m.price==null?'—':eur(m.price),m.originalPrice==null?'—':eur(m.originalPrice),m.discountPercent?badge(m.discountPercent+' %','warn'):'—',`<input class="input-mini" type="number" min="0" max="90" step="1" value="${Number(m.managedDiscount)||0}" data-market-discount="${f.id}:${esc(m.country)}" style="width:75px"> %`,B('Enregistrer','saveMarketDiscount',f.id)])))+`<p class="note">La remise AliExpress est lue depuis l’API quand elle est renvoyée. La remise cible est un réglage interne de calcul; elle ne modifie pas une annonce Etsy.</p>`];
 
-// --- Modules complémentaires de démonstration ---
-const baseData=JSON.parse(JSON.stringify(D));
-const storeData={main:baseData,test:JSON.parse(JSON.stringify(baseData))};
-storeData.test.prod[0].ventes=19;storeData.test.prod[1].ventes=28;storeData.test.prod[2].ventes=7;
-storeData.test.prod[0].v=21.9;storeData.test.cmd=storeData.test.cmd.slice(0,2);
+// Store selection is populated from shops owned by the authenticated user.
 let currentStore='main',analyticsMode='pie';
-const STORE_NAMES={main:'TENONToys',test:'Atelier Démo'};
 const glossary={
 'Taux':'Rapport exprimé en pourcentage entre une valeur et une base de référence. Exemple : taux de conversion = commandes / visites × 100.',
 'Marge nette':'Somme restante après déduction du coût fournisseur, du transport et des frais retenus dans cette simulation.',
