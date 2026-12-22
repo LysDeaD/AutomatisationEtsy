@@ -1,11 +1,16 @@
 # Automatisation Etsy
 
-Dashboard HTML/CSS/JavaScript avec un serveur Node.js/Express minimal.
+Dashboard HTML/CSS/JavaScript with a Node.js/Express backend and Neon PostgreSQL database.
 
-## Démarrage local
+## Run locally
 
-1. Installer Node.js (version LTS).
-2. Dans ce dossier, lancer `npm install`.
-3. Lancer `npm start` et ouvrir `http://localhost:3000`.
+1. Install Node.js (LTS).
+2. In this directory run `npm install`.
+3. Set `DATABASE_URL` in the environment.
+4. Run `npm start` and open `http://localhost:3000`.
 
-Le serveur expose `/health` pour le contrôle de disponibilité et `/api` pour les futures routes. Configure `DATABASE_URL` dans les variables d’environnement locales ou Render avant d’ajouter la connexion Neon.
+## Neon schema
+
+Open the Neon SQL Editor for the project and run `server/db/migrations/001_initial_schema.sql` once. It creates empty tables for shops, products, suppliers, orders, disputes, automation rules, shop settings, and activity history. It does not import the dashboard's fictional demo data.
+
+Render reads `DATABASE_URL` from the service's environment. Keep the connection string out of GitHub and browser-side code.
