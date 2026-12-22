@@ -25,9 +25,12 @@ Set `ETSY_KEYSTRING`, `ETSY_SHARED_SECRET`, and `ETSY_REDIRECT_URI` in Render. G
 
 ## Connected screen
 
-After administrator login, the dashboard loads shops and products from Neon. Product add/edit/delete operations affect Neon only; they do not publish changes to Etsy. Other dashboard sections still use demonstration data. Supplier, order, and automation persistence will be connected later.
+After administrator login, the dashboard loads shops, products, and imported orders from Neon. Product add/edit/delete operations affect Neon only; they do not publish changes to Etsy. Other dashboard sections still use demonstration data. Order import is read-only and does not place supplier orders.
 
 ## Render environment
 
 Set `DATABASE_URL` to the Neon pooled connection string, `ADMIN_PASSWORD` to a unique administrator password, and `AUTH_SECRET` to a random secret of at least 32 characters. Keep all secrets out of GitHub and browser-side code.
 
+## Etsy orders
+
+Order synchronization uses the Etsy `transactions_r` permission. If the current Etsy connection lacks it, click **Autoriser les commandes Etsy** and accept the additional read-only permission. Use **Synchroniser commandes** to import receipt ID, customer name when supplied, status, and total into Neon.

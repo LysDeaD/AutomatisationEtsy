@@ -138,4 +138,31 @@ router.delete("/shops/:shopId/products/:productId", async (req, res) => {
   }
 });
 
+router.get("/shops/:shopId/orders", async (req, res) => {
+  if (!asPositiveId(req.params.shopId)) return res.status(400).json({ error: "Invalid shop ID" });
+  try {
+    const result = await pool.query(
+      `SELECT o.id, o.external_order_id AS num,
+              COALESCE(p.name, 'Commande Etsy') AS produit,
+              COALESCE(o.customer_label, 'Client Etsy') AS client,
+              CASE o.status
+                WHEN 'received' THEN 'Reçue'
+                WHEN 'supplier_paid' THEN 'Payée fournisseur'
+                WHEN 'shipped' THEN 'Expédiée'
+                WHEN 'delivered' THEN 'Livrée'
+                WHEN 'cancelled' THEN 'Annulée'
+                ELSE o.status
+              END AS statut,
+              o.sale_amount, o.created_at
+       FROM orders o LEFT JOIN products p ON p.id = o.product_id
+       WHERE o.shop_id = $1 ORDER BY o.created_at DESC, o.id DESC`,
+      [req.params.shopId]
+    );
+    res.json(result.rows);
+  } catch (error) {
+    console.error("List orders failed:", error.message);
+    res.status(500).json({ error: "Could not load orders" });
+  }
+});
 export default router;
+

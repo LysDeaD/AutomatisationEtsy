@@ -4,7 +4,7 @@ import { pool } from "../db/index.js";
 const API_BASE = "https://api.etsy.com/v3";
 const AUTH_URL = "https://www.etsy.com/oauth/connect";
 const TOKEN_URL = `${API_BASE}/public/oauth/token`;
-const SCOPES = ["shops_r", "listings_r"];
+const SCOPES = ["shops_r", "listings_r", "transactions_r"];
 
 function config() {
   const { ETSY_KEYSTRING, ETSY_SHARED_SECRET, ETSY_REDIRECT_URI, ETSY_TOKEN_ENCRYPTION_KEY } = process.env;
@@ -234,6 +234,72 @@ export async function syncActiveListings(shopId) {
     client.release();
   }
 }
+function receiptStatus(status) {
+  const normalized = String(status || "").toLowerCase();
+  if (normalized === "completed") return "shipped";
+  if (normalized === "canceled" || normalized === "cancelled") return "cancelled";
+  return "received";
+}
+
+export async function syncShopReceipts(shopId) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id, c.scopes FROM shops s
+     JOIN etsy_connections c ON c.shop_id = s.id
+     WHERE s.id = $1 AND s.platform = 'etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Etsy shop is not connected");
+  if (!connection.rows[0].scopes.includes("transactions_r")) {
+    throw new Error("Etsy account must be reconnected to grant transactions_r");
+  }
+  const token = await validAccessToken(shopId);
+  const etsyShopId = connection.rows[0].external_shop_id;
+  let offset = 0;
+  const receipts = [];
+  while (offset < 10_000) {
+    const url = new URL(`${API_BASE}/application/shops/${etsyShopId}/receipts`);
+    url.search = new URLSearchParams({ limit: "100", offset: String(offset) }).toString();
+    const page = await etsyFetch(url.toString(), token);
+    const items = Array.isArray(page.results) ? page.results : [];
+    receipts.push(...items);
+    if (items.length < 100) break;
+    offset += items.length;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (const receipt of receipts) {
+      const receiptId = receipt.receipt_id;
+      if (receiptId === undefined || receiptId === null) continue;
+      const status = receiptStatus(receipt.status);
+      const customer = String(receipt.name || "Client Etsy").slice(0, 160);
+      const total = listingPrice(receipt.grandtotal);
+      await client.query(
+        `INSERT INTO orders (shop_id, external_order_id, customer_label, status, sale_amount)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (shop_id, external_order_id)
+         DO UPDATE SET customer_label = EXCLUDED.customer_label, status = EXCLUDED.status,
+           sale_amount = EXCLUDED.sale_amount, updated_at = NOW()`,
+        [shopId, String(receiptId), customer, status, total]
+      );
+    }
+    await client.query("COMMIT");
+    return receipts.length;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function syncAllConnectedReceipts() {
+  const result = await pool.query("SELECT shop_id FROM etsy_connections ORDER BY shop_id");
+  const synced = [];
+  for (const row of result.rows) {
+    synced.push({ shopId: Number(row.shop_id), orders: await syncShopReceipts(row.shop_id) });
+  }
+  return synced;
+}
 export async function syncAllConnectedShops() {
   const result = await pool.query("SELECT shop_id FROM etsy_connections ORDER BY shop_id");
   const synced = [];
@@ -249,6 +315,7 @@ export async function connectedShops() {
   );
   return result.rows;
 }
+
 
 
 
