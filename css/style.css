@@ -124,6 +124,7 @@ tr:hover td{background:var(--surface-2)}
 .table-wrap{background:var(--surface)}tr.bad td{background:var(--bad-bg)}tr.bad td:first-child{box-shadow:inset 4px 0 var(--bad)}tr.warn td:first-child{box-shadow:inset 4px 0 var(--warn)}tr.ok td:first-child{box-shadow:inset 4px 0 var(--ok)}
 .badge.ok{border:1px solid var(--ok)}.badge.warn{border:1px solid var(--warn)}.badge.bad{border:1px solid var(--bad)}
 .btn{text-decoration:none;display:inline-block;font-family:inherit}.btn.primary:hover{background:var(--accent);filter:brightness(1.1)}
+.product-detail-media{display:flex;align-items:flex-start;gap:12px}.icon-action{display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;padding:0}.icon-action svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .thumb{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:8px;background:var(--accent-dim);color:var(--accent);font-weight:700;margin-right:8px;vertical-align:middle;object-fit:cover}
 .pie{width:190px;height:190px;border-radius:50%;margin:0 auto 12px}td i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:8px}
 dialog{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:10px;width:min(440px,94vw)}dialog label{display:block;font-size:12.5px;margin-bottom:10px}dialog .input-mini,td select.input-mini{width:100%;min-width:130px}textarea{font-family:inherit}

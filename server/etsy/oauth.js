@@ -35,15 +35,16 @@ export function decryptToken(value) {
 
 async function etsyFetch(url, accessToken, options = {}) {
   const { keystring, sharedSecret } = config();
+  const isFormBody = options.body instanceof URLSearchParams;
   const response = await fetch(url, {
     method: options.method || "GET",
     headers: {
       "x-api-key": `${keystring}:${sharedSecret}`,
       Authorization: `Bearer ${accessToken}`,
       Accept: "application/json",
-      ...(options.body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+      ...(options.body !== undefined ? { "Content-Type": options.contentType || (isFormBody ? "application/x-www-form-urlencoded" : "application/json") } : {}),
     },
-    body: options.body,
+    body: options.body === undefined ? undefined : isFormBody || typeof options.body === "string" ? options.body : JSON.stringify(options.body),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(`Etsy API returned ${response.status}: ${result.error || result.message || "request failed"}`);
@@ -396,14 +397,14 @@ export async function restockEtsyListing(shopId, listingId, quantity) {
       values: value.values || [],
     })),
   }));
-  const body = new URLSearchParams({
-    products: JSON.stringify(products),
-    price_on_property: JSON.stringify(inventory.price_on_property || []),
-    quantity_on_property: JSON.stringify(inventory.quantity_on_property || []),
-    sku_on_property: JSON.stringify(inventory.sku_on_property || []),
-    readiness_state_on_property: JSON.stringify(inventory.readiness_state_on_property || []),
-  });
-  await etsyFetch(`${API_BASE}/application/listings/${listingId}/inventory?max_variations_supported=3`, token, { method: "PUT", body });
+  const body = {
+    products,
+    price_on_property: inventory.price_on_property || [],
+    quantity_on_property: inventory.quantity_on_property || [],
+    sku_on_property: inventory.sku_on_property || [],
+    readiness_state_on_property: inventory.readiness_state_on_property || [],
+  };
+  await etsyFetch(`${API_BASE}/application/listings/${listingId}/inventory?max_variations_supported=3`, token, { method: "PUT", body, contentType: "application/json" });
   const total = products.reduce((sum, product) => sum + product.offerings.reduce((subtotal, offer) => subtotal + (offer.is_enabled ? offer.quantity : 0), 0), 0);
   await pool.query(
     `UPDATE products SET etsy_quantity=$1,etsy_out_of_stock=($1=0),updated_at=NOW()
