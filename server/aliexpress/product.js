@@ -18,7 +18,7 @@ function config() {
 export function extractAliExpressProductId(value) {
   let url;
   try { url = new URL(String(value)); } catch { throw new Error("Colle un lien produit AliExpress valide."); }
-  if (url.protocol !== "https:" || !/(^|\.)aliexpress\.com$/i.test(url.hostname)) {
+  if (url.protocol !== "https:" || !/(^|\.)aliexpress\.(?:com|us|ru|es|fr|it|de|nl|pl|pt|tr|kr|jp|br|mx|au|ca|co\.uk)$/i.test(url.hostname)) {
     throw new Error("Le lien doit être une adresse HTTPS d’AliExpress.");
   }
   const match = url.pathname.match(/(?:\/item\/)?(\d{8,})(?:\.html)?/i) || url.pathname.match(/\/item\/(\d+)/i);
