@@ -1,20 +1,9 @@
-const DEMO=true; // false quand le back-end répond
-document.addEventListener('htmx:beforeRequest',e=>{if(DEMO)e.preventDefault()});
 const $=i=>document.getElementById(i),eur=n=>(+n).toFixed(2).replace('.',',')+' €';
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ST=['Reçue','Payée fournisseur','Expédiée','Livrée'],SUIVI=['Ouvert','Remboursement en attente','Remboursé'];
 const TY=['Passer la commande fournisseur','Choisir le fournisseur le moins cher','Alerter si marge sous (%)','Réponse automatique (mot-clé)','Digest quotidien (heure)'];
 const fees={'Transaction (%)':6.5,'Paiement (%)':4,'Paiement fixe (€)':.3,'Réglementaire (%)':.47,'Annonce (€)':.18};
-const D={
-prod:[{nom:'Lampe lune 3D',v:24.9,ventes:41,dem:82,conc:65,f:'HomeGlow'},{nom:'Collier constellation',v:18.5,ventes:73,dem:74,conc:88,f:'AstroBijoux'},{nom:'Vase nordique',v:19,ventes:12,dem:58,conc:35,f:'CeramicHub'}],
-four:[['Lampe lune 3D','LumiStore',7.4,2.1,12,2],['Lampe lune 3D','NightGoods',6.2,2,21,11],['Lampe lune 3D','HomeGlow',9.1,0,10,1],['Collier constellation','StarJewel',3.1,1.5,15,4],['Collier constellation','AstroBijoux',4,0,11,2],['Vase nordique','CeramicHub',10.2,4.8,18,6]].map(a=>({produit:a[0],nom:a[1],prix:a[2],port:a[3],jours:a[4],bloque:'Non',url:'',img:'',hist:[a[2]*.93,a[2]*.95,a[2]*.97,a[2]]})),
-cmd:[{num:1042,produit:'Lampe lune 3D',client:'M. Durand',statut:'Reçue'},{num:1041,produit:'Collier constellation',client:'S. Martin',statut:'Payée fournisseur'},{num:1039,produit:'Lampe lune 3D',client:'J. Petit',statut:'Expédiée'},{num:1035,produit:'Vase nordique',client:'A. Bernard',statut:'Livrée'}],
-lit:[{num:1035,motif:'Vase fêlé à la réception',suivi:'Remboursement en attente'}],
-rules:[['Commande auto',0,'',''],['Meilleur prix',1,'',''],['Fournisseur risqué',2,'10',''],['Marge faible',3,'10','Vérifiez le prix de vente.'],['Question délai',4,'délai','Bonjour, comptez 10 à 20 jours de livraison.'],['Résumé du matin',5,'08:00','Ventes, marge et alertes du jour.']].map(a=>({nom:a[0],type:TY[a[1]],valeur:a[2],message:a[3],actif:'Oui'})),
-tpl:[{nom:'SAV',texte:'Bonjour, désolé pour ce souci. Pouvez-vous nous envoyer une photo ?'}],
-msg:[{client:'L. Moreau',texte:'Quel est le délai de livraison ?',rep:''},{client:'P. Roux',texte:'Mon article est abîmé',rep:''}],
-avis:[{note:5,produit:'Collier constellation',four:'AstroBijoux'},{note:2,produit:'Vase nordique',four:'CeramicHub'}],
-conc:[{mot:'lampe lune',avant:26,prix:22.9},{mot:'collier constellation',avant:18,prix:18}]};
+const D={prod:[],four:[],cmd:[],lit:[],rules:[],tpl:[],msg:[],avis:[],conc:[]};
 const oui=['Oui','Non'],names=()=>D.prod.map(p=>p.nom);
 const SC={
 prod:[['nom','Nom'],['v','Prix de vente','number'],['ventes','Ventes','number'],['dem','Demande /100','number'],['conc','Concurrence /100','number']],
