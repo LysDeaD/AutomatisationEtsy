@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+    <html lang="fr" data-theme="light">
+        <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+        <title>Dropship Control — Dashboard</title>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/htmx/2.0.4/htmx.min.js"></script>
+        <link href="/css/style.css" rel="stylesheet">
+    </head>
+    <body>
+        <div id="login" hidden>
+            <div class="card"><h3>Connexion</h3><p><input class="input-mini" style="width:220px" type="email" placeholder="E-mail"></p><p><input class="input-mini" style="width:220px" type="password" placeholder="Mot de passe"></p><button class="btn primary" data-a="in" hx-post="/api/login" hx-swap="none">Se connecter</button></div>
+        </div>
+        <dialog id="dlg">
+            <form id="f" hx-post="/api/save" hx-swap="none"><div id="fields"></div><button class="btn primary">Enregistrer</button> <button type="button" class="btn" data-a="close">Annuler</button></form>
+        </dialog>
+        <div class="layout"><nav class="sidebar"><div class="brand"><span class="dot"></span> Dropship Control</div><div id="nav" style="display:contents"></div></nav>
+        <main class="main"><div class="topbar"><div><h1 id="title"></h1><div class="sub">Maquette front, données fictives</div></div><div class="store-switch"><label for="storeSelect">Boutique</label> <select id="storeSelect" class="input-mini"><option value="main">TENONToys</option><option value="test">Boutique Démo 2</option></select></div><div><button class="pause-btn" id="pauseBtn" data-a="pause" hx-post="/api/pause" hx-swap="none"></button> <button class="theme-toggle" id="themeToggle"></button></div></div><div id="main"></div></main></div>
+        <script src="/js/app.js"></script>
+    </body>
+</html>
