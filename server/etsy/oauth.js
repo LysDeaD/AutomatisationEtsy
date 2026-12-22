@@ -242,10 +242,12 @@ export async function syncActiveListings(shopId) {
     client.release();
   }
 }
-function receiptStatus(status) {
-  const normalized = String(status || "").toLowerCase();
-  if (normalized === "completed") return "shipped";
+function receiptStatus(receipt, deliveredByEtsy = false) {
+  const normalized = String(receipt?.status || "").trim().toLowerCase();
   if (normalized === "canceled" || normalized === "cancelled") return "cancelled";
+  // Etsy's "completed" status means shipped/complete; it is not proof of delivery.
+  if (deliveredByEtsy || receipt?.is_delivered === true || normalized === "delivered") return "delivered";
+  if (receipt?.is_shipped === true || normalized === "completed") return "shipped";
   return "received";
 }
 
@@ -272,13 +274,25 @@ export async function syncShopReceipts(shopId) {
     if (items.length < 100) break;
     offset += items.length;
   }
+  // Etsy's receipt list has a delivered filter; do not treat "completed" alone as delivery proof.
+  offset = 0;
+  const deliveredReceiptIds = new Set();
+  while (offset < 10_000) {
+    const url = new URL(API_BASE + "/application/shops/" + etsyShopId + "/receipts");
+    url.search = new URLSearchParams({ limit: "100", offset: String(offset), was_delivered: "true" }).toString();
+    const page = await etsyFetch(url.toString(), token);
+    const items = Array.isArray(page.results) ? page.results : [];
+    for (const receipt of items) if (receipt.receipt_id != null) deliveredReceiptIds.add(String(receipt.receipt_id));
+    if (items.length < 100) break;
+    offset += items.length;
+  }
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
     for (const receipt of receipts) {
       const receiptId = receipt.receipt_id;
       if (receiptId === undefined || receiptId === null) continue;
-      const status = receiptStatus(receipt.status);
+      const status = receiptStatus(receipt, deliveredReceiptIds.has(String(receiptId)));
       const customer = String(receipt.name || "Client Etsy").slice(0, 160);
       const total = listingPrice(receipt.grandtotal);
       const savedOrder = await client.query(
@@ -287,8 +301,8 @@ export async function syncShopReceipts(shopId) {
          ON CONFLICT (shop_id, external_order_id)
          DO UPDATE SET customer_label = EXCLUDED.customer_label,
            status = CASE WHEN EXCLUDED.status = 'cancelled' THEN 'cancelled'
-                         WHEN orders.status IN ('supplier_paid','shipped','delivered') THEN orders.status
-           ELSE EXCLUDED.status END,
+                         WHEN orders.status = 'supplier_paid' AND EXCLUDED.status = 'received' THEN orders.status
+                         ELSE EXCLUDED.status END,
            sale_amount = EXCLUDED.sale_amount, updated_at = NOW()
          RETURNING id`,
         [shopId, String(receiptId), customer, status, total]
