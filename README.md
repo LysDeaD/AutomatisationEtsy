@@ -13,7 +13,7 @@ Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto'
 
 ## Neon schema
 
-Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, then `006_shop_ownership.sql`.
+Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, then `007_user_integrations.sql`.
 
 Migration `005_user_accounts.sql` creates the user-account table and adds an optional owner reference to shops. Existing shops remain unassigned until the account migration step assigns them. Do not remove the legacy admin login yet; multi-user login and ownership checks are introduced in following steps.
 
@@ -43,4 +43,4 @@ Order synchronization uses the Etsy `transactions_r` permission. If the current 
 
 Supplier records are stored in Neon. In the supplier form, paste an AliExpress product URL and click **Récupérer les infos AliExpress** to prefill the seller, lowest returned SKU price, first image, and delivery estimate. Check the exact variant, shipping price, and destination before saving. AliExpress does not provide our dispute-rate field through this lookup, so that remains manual. This lookup does not place orders.
 
-Without all three AliExpress credentials, lookup returns clearly labelled fictional sample prices and delivery times for Germany (`DE`), United States (`US`), France (`FR`), Brazil (`BR`), and South Korea (`KR`). These records are marked as simulation in Neon. Run migration `004_supplier_simulation.sql` before deploying. With credentials configured, lookup uses the official API; API errors are shown and do not silently become simulation results. Official results use euros and French language. Keep credentials in Render, never in the browser or Git.
+AliExpress credentials are stored per user in Neon encrypted with AES-256-GCM. Set `USER_SECRETS_ENCRYPTION_KEY` in Render to 32 random bytes encoded as base64url; keep it separate from Etsy's key. If a user has not configured credentials, lookup returns clearly labelled fictional sample prices and delivery times for Germany (`DE`), United States (`US`), France (`FR`), Brazil (`BR`), and South Korea (`KR`). Run migrations `004_supplier_simulation.sql` and `007_user_integrations.sql`. The authenticated supplier lookup decrypts only that user's credentials in server memory. API errors do not silently become simulation results.

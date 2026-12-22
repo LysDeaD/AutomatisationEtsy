@@ -79,9 +79,10 @@ async function lookupCountry(productId, country, { appKey, appSecret, accessToke
   };
 }
 
-export async function lookupAliExpressProduct(productUrl) {
+export async function lookupAliExpressProduct(productUrl, userCredentials = null) {
   const productId = extractAliExpressProductId(productUrl);
-  const configured = process.env.ALIEXPRESS_APP_KEY && process.env.ALIEXPRESS_APP_SECRET && process.env.ALIEXPRESS_ACCESS_TOKEN;
+  const credentials = userCredentials ? { appKey:userCredentials.appKey, appSecret:userCredentials.appSecret, accessToken:userCredentials.accessToken } : null;
+  const configured = credentials?.appKey && credentials?.appSecret && credentials?.accessToken;
   if (!configured) {
     const samples = { DE: [10.49, 16], US: [11.99, 22], FR: [9.99, 15], BR: [13.49, 28], KR: [12.49, 20] };
     const markets = REFERENCE_COUNTRIES.map(country => ({ country, price: samples[country][0], currency: TARGET_CURRENCY, deliveryDays: samples[country][1] }));
@@ -89,7 +90,6 @@ export async function lookupAliExpressProduct(productUrl) {
       price: 9.99, currency: TARGET_CURRENCY, deliveryDays: 15, image: "", skuCount: 1,
       markets, failedMarkets: 0 };
   }
-  const credentials = config();
   const settled = await Promise.allSettled(REFERENCE_COUNTRIES.map(country => lookupCountry(productId, country, credentials)));
   const markets = settled.filter(item => item.status === "fulfilled").map(item => item.value);
   if (!markets.length) {

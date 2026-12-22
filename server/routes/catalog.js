@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
+import { decryptSecret } from "../secrets.js";
 
 const router = Router();
 router.param("shopId", async (req, res, next, shopId) => {
@@ -172,7 +173,9 @@ router.post("/shops/:shopId/suppliers/lookup", async (req, res) => {
   try {
     const shop = await pool.query("SELECT id FROM shops WHERE id=$1", [req.params.shopId]);
     if (!shop.rowCount) return res.status(404).json({ error: "Shop not found" });
-    res.json(await lookupAliExpressProduct(productUrl));
+    const saved = await pool.query("SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]);
+    const credentials = saved.rowCount ? JSON.parse(decryptSecret(saved.rows[0].credentials_encrypted)) : null;
+    res.json(await lookupAliExpressProduct(productUrl, credentials));
   } catch (error) {
     console.error("AliExpress product lookup failed:", error.message);
     res.status(502).json({ error: error.message || "Could not read the AliExpress product" });

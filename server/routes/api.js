@@ -1,8 +1,10 @@
 import { Router } from "express";
 import { authStatus, createFirstAccount, login, logout, registerAccount, requireAuth, getSession } from "../auth.js";
 import { checkDatabase } from "../db/index.js";
+import { pool } from "../db/index.js";
 import catalogRouter from "./catalog.js";
 import etsyRouter from "./etsy.js";
+import { encryptSecret, decryptSecret } from "../secrets.js";
 
 const router = Router();
 
@@ -13,6 +15,18 @@ router.post("/auth/login", login);
 router.post("/auth/logout", logout);
 router.use("/etsy", etsyRouter);
 router.use(requireAuth);
+
+router.get("/integrations/aliexpress", async (req, res) => {
+  try { const result=await pool.query("SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]); res.json({configured:Boolean(result.rowCount)}); }
+  catch(error){console.error("AliExpress settings read failed:",error.message);res.status(500).json({error:"Impossible de lire la configuration AliExpress"});}
+});
+router.put("/integrations/aliexpress", async (req, res) => {
+  const {appKey,appSecret,accessToken}=req.body||{};
+  if([appKey,appSecret,accessToken].some(value=>typeof value!=="string"||!value.trim()||value.length>10000)) return res.status(400).json({error:"Renseigne la clé, le secret et le jeton AliExpress."});
+  try { const credentials_encrypted=encryptSecret(JSON.stringify({appKey:appKey.trim(),appSecret:appSecret.trim(),accessToken:accessToken.trim()})); await pool.query(`INSERT INTO user_integrations(user_account_id,provider,credentials_encrypted) VALUES($1,'aliexpress',$2) ON CONFLICT(user_account_id,provider) DO UPDATE SET credentials_encrypted=EXCLUDED.credentials_encrypted,updated_at=NOW()`,[req.user.id,credentials_encrypted]); res.json({ok:true}); }
+  catch(error){console.error("AliExpress settings save failed:",error.message);res.status(500).json({error:"Impossible d’enregistrer les identifiants chiffrés; vérifie la clé Render et la migration 007."});}
+});
+router.delete("/integrations/aliexpress", async (req,res)=>{try{await pool.query("DELETE FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]);res.json({ok:true});}catch(error){console.error("AliExpress settings delete failed:",error.message);res.status(500).json({error:"Suppression impossible"});}});
 
 router.get("/health/db", async (_req, res) => {
   try {
