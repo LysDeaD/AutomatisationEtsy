@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { pool } from "../db/index.js";
+import { logUserAction } from "../audit.js";
 
 const API_BASE = "https://api.etsy.com/v3";
 const AUTH_URL = "https://www.etsy.com/oauth/connect";
@@ -122,6 +123,7 @@ export async function completeAuthorization(code, state) {
   if (!shops.length) throw new Error(`No Etsy shop was returned (response fields: ${Object.keys(userShops || {}).join(", ") || "none"})`);
 
   const client = await pool.connect();
+  const connectedShopIds = [];
   try {
     await client.query("BEGIN");
     for (const shop of shops) {
@@ -137,6 +139,7 @@ export async function completeAuthorization(code, state) {
         [name, externalId, ownerId]
       );
       if (!inserted.rowCount) throw new Error("This Etsy shop belongs to another account");
+      connectedShopIds.push({ id: inserted.rows[0].id, name });
       await client.query(
         `INSERT INTO etsy_connections
            (shop_id, etsy_user_id, access_token_encrypted, refresh_token_encrypted, access_token_expires_at, scopes)
@@ -154,6 +157,7 @@ export async function completeAuthorization(code, state) {
       );
     }
     await client.query("COMMIT");
+    for (const shop of connectedShopIds) await logUserAction(ownerId, `Connexion Etsy autorisée pour « ${shop.name} ».`, shop.id);
     return shops.length;
   } catch (error) {
     await client.query("ROLLBACK");
@@ -269,7 +273,7 @@ export async function processEtsyWebhook(payload) {
   const externalShopId = String(payload?.shop_id || "");
   if (!/^\d+$/.test(externalShopId)) throw new Error("Etsy webhook is missing shop ID");
   const shopResult = await pool.query(
-    `SELECT s.id, s.external_shop_id,u.api_paused FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+    `SELECT s.id, s.external_shop_id,s.owner_user_id,u.api_paused FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
      JOIN user_accounts u ON u.id=s.owner_user_id
      WHERE s.platform='etsy' AND s.external_shop_id=$1`, [externalShopId]
   );
@@ -292,6 +296,8 @@ export async function processEtsyWebhook(payload) {
            OR (orders.status='shipped' AND EXCLUDED.status='received') THEN orders.status ELSE EXCLUDED.status END,
          updated_at=NOW()`, [shopId, receiptMatch[1], status]
     );
+    const orderAction = ({"order.paid":"paiement reçu", "order.shipped":"expédiée", "order.delivered":"livrée", "order.canceled":"annulée"})[eventType];
+    await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : commande #${receiptMatch[1]} ${orderAction}.`, shopId);
     return { ok: true };
   }
 
@@ -301,6 +307,7 @@ export async function processEtsyWebhook(payload) {
     if (eventType === "listing.deleted") {
       await pool.query(`UPDATE products SET etsy_listing_state='deleted', etsy_quantity=0, etsy_out_of_stock=TRUE, updated_at=NOW()
         WHERE shop_id=$1 AND etsy_listing_id=$2`, [shopId, listingId]);
+      await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : annonce #${listingId} supprimée.`, shopId);
       return { ok: true };
     }
     const token = await validAccessToken(shopId);
@@ -320,6 +327,7 @@ export async function processEtsyWebhook(payload) {
        String(item.state || "active"),item.url || null,Number.isFinite(Number(item.views)) ? Number(item.views) : null,
        Number.isFinite(Number(item.quantity)) ? Number(item.quantity) : null,listingImage(item.images)]
     );
+    await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : annonce « ${String(item.title || `#${listingId}`).slice(0, 120)} » ${eventType === "listing.created" ? "créée" : "modifiée"}.`, shopId);
     return { ok: true };
   }
 
@@ -349,6 +357,7 @@ export async function processEtsyWebhook(payload) {
        ), updated_at=NOW() WHERE shop_id=$1 AND etsy_listing_id=$2`,
       [shopId, listingId, JSON.stringify(offerings)]
     );
+    await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : stock de l’annonce #${listingId} mis à jour (${eventType}).`, shopId);
     return { ok: true };
   }
   return { ignored: true };

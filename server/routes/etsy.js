@@ -2,6 +2,7 @@ import { Router } from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { beginAuthorization, completeAuthorization, connectedShops, syncAllConnectedShops, syncAllConnectedReceipts, processEtsyWebhook } from "../etsy/oauth.js";
 import { requireAuth, requireApiActive } from "../auth.js";
+import { logUserAction } from "../audit.js";
 
 const router = Router();
 
@@ -68,7 +69,9 @@ router.get("/connect", requireAuth, requireApiActive, async (req, res) => {
 
 router.post("/sync", requireAuth, requireApiActive, async (req, res) => {
   try {
-    res.json({ synced: await syncAllConnectedShops(req.user.id) });
+    const synced = await syncAllConnectedShops(req.user.id);
+    for (const shop of synced) await logUserAction(req.user.id, `Synchronisation Etsy terminée : ${shop.listings} annonce(s) importée(s)/actualisée(s).`, shop.shopId);
+    res.json({ synced });
   } catch (error) {
     console.error("Etsy listing sync failed:", error.message);
     res.status(502).json({ error: "Could not synchronize Etsy listings" });
@@ -76,7 +79,9 @@ router.post("/sync", requireAuth, requireApiActive, async (req, res) => {
 });
 router.post("/orders/sync", requireAuth, requireApiActive, async (req, res) => {
   try {
-    res.json({ synced: await syncAllConnectedReceipts(req.user.id) });
+    const synced = await syncAllConnectedReceipts(req.user.id);
+    for (const shop of synced) await logUserAction(req.user.id, `Synchronisation Etsy terminée : ${shop.orders} commande(s) importée(s)/actualisée(s).`, shop.shopId);
+    res.json({ synced });
   } catch (error) {
     console.error("Etsy order sync failed:", error.message);
     res.status(502).json({ error: error.message.includes("reconnected") ? error.message : "Could not synchronize Etsy orders" });

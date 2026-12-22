@@ -4,6 +4,7 @@ import { lookupAliExpressProduct } from "../aliexpress/product.js";
 import { decryptSecret } from "../secrets.js";
 import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices } from "../etsy/oauth.js";
 import { requireApiActive } from "../auth.js";
+import { logUserAction } from "../audit.js";
 
 const router = Router();
 router.param("shopId", async (req, res, next, shopId) => {
@@ -43,6 +44,7 @@ router.post("/shops", async (req, res) => {
        RETURNING id, name, platform, external_shop_id, currency, created_at`,
       [name, platform, externalShopId, req.user.id]
     );
+    await logUserAction(req.user.id, `Boutique créée : « ${result.rows[0].name} » (${platform}).`, result.rows[0].id);
     res.status(201).json(result.rows[0]);
   } catch (error) {
     if (error.code === "23505") return res.status(409).json({ error: "This platform shop ID already exists" });
@@ -83,12 +85,13 @@ router.post("/shops/:shopId/products/:productId/etsy-restock", requireApiActive,
   }
   try {
     const product = await pool.query(
-      "SELECT etsy_listing_id FROM products WHERE id=$1 AND shop_id=$2", [req.params.productId, req.params.shopId]
+      "SELECT name,etsy_listing_id FROM products WHERE id=$1 AND shop_id=$2", [req.params.productId, req.params.shopId]
     );
     if (!product.rowCount || product.rows[0].etsy_listing_id == null) {
       return res.status(404).json({ error: "Cette fiche produit n’est pas liée à une annonce Etsy." });
     }
     const result = await restockEtsyListing(req.params.shopId, String(product.rows[0].etsy_listing_id), quantity);
+    await logUserAction(req.user.id, `Stock Etsy modifié pour « ${product.rows[0].name} » : ${quantity} unité(s) par variante active (${result.quantity} au total).`, req.params.shopId);
     res.json(result);
   } catch (error) {
     console.error("Etsy listing restock failed:", error.message);
@@ -134,6 +137,7 @@ router.post("/shops/:shopId/products", async (req, res) => {
       [req.params.shopId, name, salePrice, salesCount, demandScore === "" ? null : demandScore,
        competitionScore === "" ? null : competitionScore]
     );
+    await logUserAction(req.user.id, `Produit ajouté : « ${name} » (prix ${salePrice.toFixed(2)}, ${salesCount} vente(s)).`, req.params.shopId);
     res.status(201).json(result.rows[0]);
   } catch (error) {
     if (error.code === "23503") return res.status(404).json({ error: "Shop not found" });
@@ -167,6 +171,7 @@ router.put("/shops/:shopId/products/:productId", async (req, res) => {
        competitionScore === "" ? null : competitionScore, req.params.productId, req.params.shopId]
     );
     if (!result.rowCount) return res.status(404).json({ error: "Product not found" });
+    await logUserAction(req.user.id, `Produit modifié : « ${result.rows[0].nom} » (prix ${Number(result.rows[0].v).toFixed(2)}, ${result.rows[0].ventes} vente(s)).`, req.params.shopId);
     res.json(result.rows[0]);
   } catch (error) {
     console.error("Update product failed:", error.message);
@@ -180,10 +185,11 @@ router.delete("/shops/:shopId/products/:productId", async (req, res) => {
   }
   try {
     const result = await pool.query(
-      "DELETE FROM products WHERE id = $1 AND shop_id = $2 RETURNING id",
+      "DELETE FROM products WHERE id = $1 AND shop_id = $2 RETURNING id,name",
       [req.params.productId, req.params.shopId]
     );
     if (!result.rowCount) return res.status(404).json({ error: "Product not found" });
+    await logUserAction(req.user.id, `Produit supprimé : « ${result.rows[0].name} ».`, req.params.shopId);
     res.status(204).end();
   } catch (error) {
     console.error("Delete product failed:", error.message);
@@ -247,7 +253,7 @@ router.post("/shops/:shopId/suppliers", async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const product = await client.query("SELECT id FROM products WHERE id=$1 AND shop_id=$2", [productId, req.params.shopId]);
+    const product = await client.query("SELECT id,name FROM products WHERE id=$1 AND shop_id=$2", [productId, req.params.shopId]);
     if (!product.rowCount) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Product not found" }); }
     const inserted = await client.query(
       `INSERT INTO suppliers (product_id, name, product_url, image_url, item_price, shipping_price, delivery_days, dispute_percent, is_simulated, market_data)
@@ -255,6 +261,7 @@ router.post("/shops/:shopId/suppliers", async (req, res) => {
       [productId, name, url, image, price, shipping, days, disputes, simulated, JSON.stringify(marketData)]
     );
     await client.query("COMMIT");
+    await logUserAction(req.user.id, `Fournisseur ajouté : « ${name} » pour « ${product.rows[0].name} » (${price.toFixed(2)} + ${shipping.toFixed(2)} de port).${simulated ? " Données simulées." : ""}`, req.params.shopId);
     res.status(201).json({ id: Number(inserted.rows[0].id) });
   } catch (error) {
     await client.query("ROLLBACK");
@@ -280,10 +287,11 @@ router.put("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
     const result = await pool.query(
       `UPDATE suppliers f SET name=$1, product_url=$2, image_url=$3, item_price=$4, shipping_price=$5,
          delivery_days=$6, dispute_percent=$7, blocked=$8, is_simulated=$9, market_data=$10::jsonb, updated_at=NOW()
-       FROM products p WHERE f.product_id=p.id AND p.shop_id=$11 AND f.id=$12 RETURNING f.id`,
+       FROM products p WHERE f.product_id=p.id AND p.shop_id=$11 AND f.id=$12 RETURNING f.id,f.name,p.name AS product_name`,
       [name, url, image, price, shipping, days, disputes, blocked, simulated, JSON.stringify(marketData), req.params.shopId, req.params.supplierId]
     );
     if (!result.rowCount) return res.status(404).json({ error: "Supplier not found" });
+    await logUserAction(req.user.id, `Fournisseur modifié : « ${result.rows[0].name} » pour « ${result.rows[0].product_name} » (${price.toFixed(2)} + ${shipping.toFixed(2)} de port).`, req.params.shopId);
     res.json({ id: Number(result.rows[0].id) });
   } catch (error) {
     console.error("Update supplier failed:", error.message);
@@ -297,9 +305,10 @@ router.post("/shops/:shopId/suppliers/:supplierId/select", async (req, res) => {
     const result = await pool.query(
       `UPDATE products p SET selected_supplier_id=f.id, updated_at=NOW()
        FROM suppliers f WHERE f.product_id=p.id AND p.shop_id=$1 AND f.id=$2 AND f.blocked=FALSE
-       RETURNING p.id`, [req.params.shopId, req.params.supplierId]
+       RETURNING p.id,p.name AS product_name,f.name AS supplier_name`, [req.params.shopId, req.params.supplierId]
     );
     if (!result.rowCount) return res.status(404).json({ error: "Available supplier not found" });
+    await logUserAction(req.user.id, `Fournisseur sélectionné pour « ${result.rows[0].product_name} » : « ${result.rows[0].supplier_name} ».`, req.params.shopId);
     res.json({ ok: true });
   } catch (error) {
     console.error("Select supplier failed:", error.message);
@@ -311,10 +320,11 @@ router.delete("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
   if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.supplierId)) return res.status(400).json({ error: "Invalid shop or supplier ID" });
   try {
     const result = await pool.query(
-      `DELETE FROM suppliers f USING products p WHERE f.product_id=p.id AND p.shop_id=$1 AND f.id=$2 RETURNING f.id`,
+      `DELETE FROM suppliers f USING products p WHERE f.product_id=p.id AND p.shop_id=$1 AND f.id=$2 RETURNING f.id,f.name,p.name AS product_name`,
       [req.params.shopId, req.params.supplierId]
     );
     if (!result.rowCount) return res.status(404).json({ error: "Supplier not found" });
+    await logUserAction(req.user.id, `Fournisseur supprimé : « ${result.rows[0].name} » pour « ${result.rows[0].product_name} ».`, req.params.shopId);
     res.status(204).end();
   } catch (error) {
     console.error("Delete supplier failed:", error.message);
@@ -350,10 +360,11 @@ router.post("/shops/:shopId/orders/:orderId/supplier", async (req, res) => {
   try {
     const result = await pool.query(
       `UPDATE orders SET status='supplier_paid', supplier_order_reference=$1, updated_at=NOW()
-       WHERE id=$2 AND shop_id=$3 AND status IN ('received','supplier_paid') RETURNING id`,
+       WHERE id=$2 AND shop_id=$3 AND status IN ('received','supplier_paid') RETURNING id,external_order_id`,
       [reference || null, req.params.orderId, req.params.shopId]
     );
     if (!result.rowCount) return res.status(409).json({ error: "Commande introuvable ou déjà expédiée/annulée." });
+    await logUserAction(req.user.id, `Commande Etsy #${result.rows[0].external_order_id} enregistrée comme commandée chez le fournisseur${reference ? ` (réf. ${reference})` : ""}.`, req.params.shopId);
     res.json({ ok: true });
   } catch (error) { console.error("Supplier order update failed:", error.message); res.status(500).json({ error: "Impossible d’enregistrer l’étape fournisseur." }); }
 });
@@ -372,6 +383,7 @@ router.post("/shops/:shopId/orders/:orderId/ship", requireApiActive, async (req,
       `UPDATE orders SET status='shipped', carrier_name=$1, tracking_code=$2, shipped_at=NOW(), updated_at=NOW()
        WHERE id=$3 AND shop_id=$4`, [carrierName, trackingCode, req.params.orderId, req.params.shopId]
     );
+    await logUserAction(req.user.id, `Commande Etsy #${order.rows[0].external_order_id} expédiée via ${carrierName} (suivi ${trackingCode}).`, req.params.shopId);
     res.json({ ok: true });
   } catch (error) {
     console.error("Etsy shipment update failed:", error.message);
