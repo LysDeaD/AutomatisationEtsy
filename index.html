@@ -6,6 +6,7 @@
         <link href="/css/style.css" rel="stylesheet">
     </head>
     <body>
+        <div id="bootLoading" role="status" aria-live="polite"><span class="loading-spinner"></span><span>Chargement de ton espace…</span></div>
         <div id="login" hidden>
             <form id="loginForm" class="card auth-card"><div class="auth-brand"><span class="auth-mark">D</span><span>Dropship Control</span></div><p class="auth-eyebrow">ESPACE DE PILOTAGE</p><h1 id="authTitle">Connexion</h1><p class="auth-intro">Connecte-toi pour retrouver tes boutiques et ton espace de gestion.</p><label id="authNameWrap" hidden>Nom<br><input id="authName" class="input-mini auth-input" autocomplete="name" placeholder="Ton nom"></label><label>Adresse courriel<br><input id="authEmail" class="input-mini auth-input" type="email" placeholder="nom@exemple.fr" autocomplete="username" required></label><label>Mot de passe<br><input id="authPassword" class="input-mini auth-input" type="password" placeholder="12 caractères minimum" autocomplete="current-password" required></label><p id="loginError" class="note" role="alert"></p><button id="authSubmit" class="btn primary auth-submit" type="submit">Se connecter</button><button id="authRegister" class="btn auth-secondary" type="button">Créer un compte</button><p class="auth-foot">Tes identifiants sont propres à ton compte.</p></form>
         </div>

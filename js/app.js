@@ -331,13 +331,13 @@ $('etsyOrdersSync').addEventListener('click',async event=>{
     $('loginError').textContent = 'Impossible de joindre le serveur. Réessayez dans un instant.';
   }
   if(authenticated){
-    layout.hidden=false;
     login.hidden=true;
-    try{await initializeCatalog();await initializeEtsyStatus()}catch(error){$('main').innerHTML=`<div class="card"><h2>Chargement impossible</h2><p>${esc(error.message)}</p><button class="btn primary" onclick="location.reload()">Réessayer</button></div>`}
+    try{await initializeCatalog();await initializeEtsyStatus();layout.hidden=false}catch(error){$('main').innerHTML=`<div class="card"><h2>Chargement impossible</h2><p>${esc(error.message)}</p><button class="btn primary" onclick="location.reload()">Réessayer</button></div>`;layout.hidden=false}
   }else{
     layout.hidden=true;
     login.hidden=false;
   }
+  $('bootLoading').hidden=true;
 
   $('loginForm').addEventListener('submit', async event => {
     event.preventDefault();
