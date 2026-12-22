@@ -1,2 +1,15 @@
-// La connexion PostgreSQL/Neon sera configurée ici avec process.env.DATABASE_URL.
-// Ne jamais placer la chaîne de connexion dans le code front-end.
+import pg from "pg";
+
+const { Pool } = pg;
+
+export const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: 5,
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 10_000,
+});
+
+export async function checkDatabase() {
+  const result = await pool.query("SELECT current_database() AS database, NOW() AS checked_at");
+  return result.rows[0];
+}
