@@ -287,7 +287,7 @@ router.get("/shops/:shopId/orders", async (req, res) => {
               COALESCE(string_agg(DISTINCT p.name, ', '), 'Commande Etsy') AS produit,
               COALESCE(SUM(l.quantity),0)::int AS quantity,
               COALESCE(o.customer_label, 'Client Etsy') AS client,
-              CASE o.status WHEN 'received' THEN 'Reçue' WHEN 'supplier_paid' THEN 'Commandée fournisseur'
+              CASE o.status WHEN 'received' THEN 'Commande client reçue' WHEN 'supplier_paid' THEN 'Commandée fournisseur'
                 WHEN 'shipped' THEN 'Expédiée' WHEN 'delivered' THEN 'Livrée' WHEN 'cancelled' THEN 'Annulée' ELSE o.status END AS statut,
               o.sale_amount, o.supplier_order_reference, o.carrier_name, o.tracking_code, o.shipped_at, o.created_at
        FROM orders o LEFT JOIN etsy_order_lines l ON l.order_id=o.id
