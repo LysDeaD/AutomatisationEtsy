@@ -29,7 +29,7 @@ Migration `014_user_api_pause.sql` adds the per-account pause used by the dashbo
 
 Migration `015_audit_shop_reference.sql` links audit entries to the affected shop. Administration records product and supplier changes, order and shipment steps, Etsy restocks, shop connections, and Etsy synchronization/webhook events.
 
-Migration `016_site_administrator.sql` grants site administration to the oldest account, which is the original owner. The site administration panel reports the Render process and Neon database status, account/shop/order totals, configured integrations, and the global audit log. The administrator can suspend or reactivate user accounts; the administrator account itself is protected.
+Migration `016_site_administrator.sql` grants site administration to the oldest account, which is the original owner. The administration panel gives each account its own activity log; the site administrator also sees global status, user management, and the global audit log. To show UptimeRobot monitors, set the read-only `UPTIMEROBOT_API_KEY` in Render. The key stays server-side.
 
 ## Etsy connection and listing sync
 
@@ -45,7 +45,7 @@ After administrator login, the dashboard loads shops, products, and imported ord
 
 ## Render environment
 
-Set `DATABASE_URL` to the Neon pooled connection string, `ADMIN_PASSWORD` to a unique administrator password, and `AUTH_SECRET` to a random secret of at least 32 characters. Keep all secrets out of GitHub and browser-side code.
+Set `DATABASE_URL` to the Neon pooled connection string, `ADMIN_PASSWORD` to a unique administrator password, and `AUTH_SECRET` to a random secret of at least 32 characters. Optionally set `UPTIMEROBOT_API_KEY` to a read-only API key from UptimeRobot Integrations & API to show monitor status in the site administration panel. Keep all secrets out of GitHub and browser-side code.
 
 ## Etsy orders
 

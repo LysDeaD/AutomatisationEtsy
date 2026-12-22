@@ -38,11 +38,35 @@ router.get("/site-admin/overview", requireSiteAdmin, async (_req, res) => {
       pool.query("SELECT COUNT(*)::int AS total FROM etsy_connections"),
       pool.query("SELECT COUNT(*)::int AS total FROM user_integrations WHERE provider='aliexpress'")
     ]);
+    let uptimeRobot = { configured: false, status: "not_configured" };
+    const uptimeKey = process.env.UPTIMEROBOT_API_KEY;
+    if (uptimeKey) {
+      try {
+        const response = await fetch("https://api.uptimerobot.com/v3/monitors?limit=200", {
+          headers: { Authorization: `Bearer ${uptimeKey}`, Accept: "application/json" },
+          signal: AbortSignal.timeout(10_000)
+        });
+        if (!response.ok) throw new Error(`UptimeRobot HTTP ${response.status}`);
+        const payload = await response.json();
+        const monitors = Array.isArray(payload.data) ? payload.data : [];
+        const statuses = { UP: ["En ligne", "ok"], STARTED: ["Actif", "ok"], DOWN: ["Hors ligne", "bad"], LOOKS_DOWN: ["À vérifier", "warn"], PAUSED: ["En pause", "neutral"] };
+        const items = monitors.map(monitor => {
+          const current = String(monitor.status || "UNKNOWN").toUpperCase();
+          let safeUrl = "";
+          try { const url = new URL(monitor.url); safeUrl = `${url.protocol}//${url.host}${url.pathname}`; } catch {}
+          return { name: String(monitor.friendlyName || `Moniteur ${monitor.id}`).slice(0, 120), url: safeUrl, status: current, label: statuses[current]?.[0] || "État inconnu", tone: statuses[current]?.[1] || "neutral" };
+        });
+        uptimeRobot = { configured: true, status: "ok", monitors: items.length, up: items.filter(item => item.status === "UP" || item.status === "STARTED").length, down: items.filter(item => item.status === "DOWN" || item.status === "LOOKS_DOWN").length, paused: items.filter(item => item.status === "PAUSED").length, items };
+      } catch (error) {
+        console.error("UptimeRobot status read failed:", error.message);
+        uptimeRobot = { configured: true, status: "unavailable", message: "Connexion impossible ou clé API refusée. Vérifie la clé en lecture seule et réessaie." };
+      }
+    }
     res.json({
       database: { status: "connected", name: process.env.PGDATABASE || "Neon PostgreSQL" },
       application: { status: "online", uptimeSeconds: Math.floor(process.uptime()), environment: process.env.NODE_ENV || "production" },
       users: users.rows[0], shops: shops.rows[0].total, orders: orders.rows[0].total,
-      connectedEtsyShops: etsy.rows[0].total, configuredAliExpressAccounts: ali.rows[0].total
+      connectedEtsyShops: etsy.rows[0].total, configuredAliExpressAccounts: ali.rows[0].total, uptimeRobot
     });
   } catch (error) {
     console.error("Site admin overview failed:", error.message);

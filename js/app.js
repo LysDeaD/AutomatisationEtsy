@@ -50,7 +50,7 @@ products:['Produits & concurrence',()=>sec('Produits Etsy','prod')+table(['Produ
 analytics:['Analytics',()=>sec('Données Etsy synchronisées')+`<div class="grid grid-3">${kpi('Annonces',D.prod.length,'text','products')}${kpi('Vues cumulées',D.prod.reduce((n,p)=>n+(Number(p.vues)||0),0),'text','products')}${kpi('Unités vendues',D.prod.reduce((n,p)=>n+(Number(p.ventes)||0),0),'text','products')}</div><div class="section-row"><h2>Répartition du chiffre d’affaires Etsy</h2><button class="btn primary" data-a="mode" data-id="${analyticsMode==='pie'?'table':'pie'}">${analyticsMode==='pie'?'Masquer le camembert':'Voir en camembert'}</button></div>${analyticsMode==='pie'?chart():''}`+table(['Produit','Vues cumulées','Unités vendues','CA importé'],D.prod.map(p=>[esc(p.nom),p.vues??'—',p.ventes,eur(D.cmd.filter(o=>o.produit==p.nom).reduce((n,o)=>n+(Number(o.montant)||0),0))]))+`<p class="note">Les vues sont cumulées, pas quotidiennes. Les unités et commandes proviennent des synchronisations Etsy.</p>`],
 auto:['Automatisations',()=>sec('Règles','rules',B('Exécuter maintenant','run'))+table(['Règle','Action','Valeur','Message','État','Actions'],D.rules.map((r,i)=>row(r.actif=='Oui'?'ok':'warn',[esc(r.nom),r.type,esc(r.valeur),esc(r.message),badge(r.actif=='Oui'?'Active':'Inactive',r.actif=='Oui'?'ok':'warn'),acts('rules',i)])))],
 alerts:['Alertes',()=>sec('Alertes actives')+problems()+sec('Canaux',0,B('Envoyer un test Discord','test'))+`<p id="alertTestStatus" class="note" aria-live="polite"></p>`+table(['Canal','Adresse ou webhook','Actif'],Object.entries(chan).map(([k,v])=>[k,`<input class="input-mini" style="width:300px" type="${k==='Discord'?'password':'text'}" placeholder="${k==='Discord'?'https://discord.com/api/webhooks/…':''}" data-hook="${k}" value="${esc(hooks[k])}">`,sw(k,v)]))],
-admin:['Administration du site',()=>sec('État global du site',0,B('Actualiser','adminRefresh'))+`<div id="siteAdminOverview" class="grid grid-3"><div class="card">Chargement…</div></div>`+sec('Gestion des utilisateurs')+`<div id="siteAdminUsers"></div>`+sec('Journal global')+`<div id="auditContent">Chargement…</div>`]};
+admin:['Administration',()=>sec('Mon journal d’activité')+`<div id="personalAuditContent">Chargement…</div>`+(siteAdmin?sec('État global du site',0,B('Actualiser','adminRefresh'))+`<div id="siteAdminOverview" class="grid grid-3"><div class="card">Chargement…</div></div>`+sec('Gestion des utilisateurs')+`<div id="siteAdminUsers"></div>`+sec('Journal global du site')+`<div id="auditContent">Chargement…</div>`:'')]};
 V.integrations=['Connexions API',()=>sec('AliExpress — identifiants du compte')+`<div class="card"><p id="aliSettingsState" class="note">Vérification de la configuration…</p><p>Les identifiants seront chiffrés avant leur enregistrement. Ils ne seront plus affichés après sauvegarde.</p><label>App Key<br><input id="aliAppKey" class="input-mini" autocomplete="off"></label><p><label>App Secret<br><input id="aliAppSecret" class="input-mini" type="password" autocomplete="new-password"></label></p><p><label>Access Token<br><input id="aliAccessToken" class="input-mini" type="password" autocomplete="new-password"></label></p><p><button class="btn primary" data-a="saveAliSettings">Enregistrer les identifiants</button> <button class="btn" data-a="deleteAliSettings">Supprimer ma configuration</button></p><p class="note">Laisse les champs vides tant que tu veux utiliser le mode simulation.</p></div>`];
 V.marketprices=['Prix AliExpress par pays',()=>sec('Prix et délais AliExpress par marché')+table(['Produit','Fournisseur','Pays','Prix du produit','Délai'],D.four.flatMap(f=>(f.marketData||[]).map(m=>[esc(f.produit),esc(f.nom),esc(m.country),m.price==null?'—':eur(m.price),m.deliveryDays?m.deliveryDays+' j':'—'])))+`<p class="note">Ces prix dépendent du pays de livraison et concernent uniquement l’approvisionnement AliExpress. Les prix de vente Etsy ne sont pas inclus ici.</p>`];
 let selectedProductId=null,stockEditorProductId=null,stockEditMessage='',buyerPricesProductId=null,buyerPrices=[],buyerPricesLoading=false,buyerPricesError='';
@@ -102,6 +102,9 @@ function sim(){if(!$('sv'))return;const m=marge(+$('sv').value,+$('sc').value);$
 function draw(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.v==view));$('title').textContent=V[view][0];$('main').innerHTML=V[view][1]();$('pauseBtn').textContent=paused?'API en pause · Reprendre':'API actives · Mettre en pause';$('pauseBtn').setAttribute('aria-pressed',String(paused));$('pauseBtn').title=paused?'Les appels Etsy et AliExpress sont suspendus pour ce compte.':'Les appels Etsy et AliExpress sont actifs pour ce compte.';$('etsyConnect').disabled=paused;$('etsySync').disabled=paused;$('etsyOrdersSync').disabled=paused;window.htmx&&htmx.process($('main'));sim();storeSwitch();if(view==='integrations')loadAliSettings();if(view==='admin')loadSiteAdmin()}
 async function initializeApiPause(){const response=await fetch('/api/automation/api-pause');const result=await response.json();if(!response.ok)throw Error(result.error||'État des API indisponible');paused=Boolean(result.paused)}
 async function loadSiteAdmin(){
+  const personalTarget=$('personalAuditContent');
+  try{const response=await fetch('/api/audit'),result=await response.json();if(!response.ok)throw Error(result.error||'Journal inaccessible');if(personalTarget)personalTarget.innerHTML=table(['Quand','Boutique','Action'],result.map(item=>[new Date(item.created_at).toLocaleString('fr-FR'),esc(item.shop_name||'Compte'),esc(item.action)]))}catch(error){if(personalTarget)personalTarget.textContent=error.message}
+  if(!siteAdmin)return;
   const overviewTarget=$('siteAdminOverview'),usersTarget=$('siteAdminUsers'),auditTarget=$('auditContent');
   try{
     const responses=await Promise.all(['/api/site-admin/overview','/api/site-admin/users','/api/site-admin/audit'].map(url=>fetch(url)));
@@ -116,6 +119,7 @@ async function loadSiteAdmin(){
       `<div class="card"><div class="label">Connexions Etsy</div><div class="value">${state.connectedEtsyShops} boutique(s)</div><p class="note">Autorisations enregistrées</p></div>`,
       `<div class="card"><div class="label">AliExpress</div><div class="value">${state.configuredAliExpressAccounts} compte(s) configuré(s)</div><p class="note">Jetons présents, contenu jamais affiché</p></div>`
     ].join('');
+    if(overviewTarget)overviewTarget.insertAdjacentHTML('beforeend',uptimeRobotCard(state.uptimeRobot));
     if(usersTarget)usersTarget.innerHTML=table(['Utilisateur','Rôle','État','Boutiques','API','Créé le','Action'],users.map(user=>[
       `${esc(user.display_name)}<br><span class="note">${esc(user.email)}</span>`,user.is_site_admin?badge('Administrateur','ok'):badge('Utilisateur','neutral'),user.active?badge('Actif','ok'):badge('Suspendu','bad'),user.shops,
       `${user.etsy_connected} Etsy · ${user.aliexpress_configured?'AliExpress configuré':'AliExpress absent'}${user.api_paused?'<br>'+badge('API en pause','warn'):''}`,
@@ -123,6 +127,14 @@ async function loadSiteAdmin(){
     ]));
     if(auditTarget)auditTarget.innerHTML=table(['Quand','Qui','Boutique','Action'],audit.map(item=>[new Date(item.created_at).toLocaleString('fr-FR'),esc(item.user||'Compte supprimé'),esc(item.shop_name||'Compte'),esc(item.action)]));
   }catch(error){for(const target of [overviewTarget,usersTarget,auditTarget])if(target)target.textContent=error.message}
+}
+function uptimeRobotCard(state){
+  if(!state?.configured)return `<div class="card"><div class="label">UptimeRobot</div><div class="value">${badge('Clé non configurée','warn')}</div><p class="note">Ajoute une clé API en lecture seule dans Render : UPTIMEROBOT_API_KEY.</p></div>`;
+  if(state.status==='unavailable')return `<div class="card"><div class="label">UptimeRobot</div><div class="value">${badge('État indisponible','warn')}</div><p class="note">${esc(state.message||'La lecture des moniteurs a échoué.')}</p></div>`;
+  const label=state.down?'Incident détecté':state.up?'Surveillance en ligne':state.paused?'Moniteurs en pause':'Aucun moniteur';
+  const tone=state.down?'bad':state.up?'ok':'warn';
+  const rows=(state.items||[]).map(item=>[esc(item.name),esc(item.url||'—'),badge(item.label,item.tone)]);
+  return `<div class="card"><div class="label">UptimeRobot</div><div class="value">${badge(label,tone)}</div><p class="note">${state.up} en ligne · ${state.down} en panne · ${state.paused} en pause</p>${table(['Moniteur','Adresse','État'],rows)}</div>`;
 }
 async function loadAliSettings(){const state=$('aliSettingsState');try{const r=await fetch('/api/integrations/aliexpress'),d=await r.json();if(!r.ok)throw Error(d.error||'État indisponible');state.textContent=d.configured?'Identifiants AliExpress enregistrés pour ce compte.':'Aucun identifiant enregistré : la recherche utilisera la simulation.'}catch(e){state.textContent=e.message}}
 function run(){let n=0;const act=t=>{n++;log(t,'Bot')};
@@ -172,7 +184,7 @@ $('f').addEventListener('submit',async e=>{
   Object.assign(o,v);if(i<0)D[k].push(o);log((i<0?'Ajout : ':'Modification : ')+(o.nom||o.motif||o.mot||o.num||o.produit));$('dlg').close();draw();
 });
 const navGroups={Pilotage:['overview','orders','products','suppliers','marketprices','addproduct'],Business:['analytics','finance','formulas'],Système:['auto','alerts','integrations','admin','vocabulary']};
-$('nav').innerHTML=Object.entries(navGroups).map(([group,keys])=>`<div class="nav-group-label">${group}</div>`+keys.filter(key=>V[key]).map(key=>`<button class="nav-item" data-v="${key}" ${key==='admin'?'style="display:none"':''}>${V[key][0]}</button>`).join('')).join('');
+$('nav').innerHTML=Object.entries(navGroups).map(([group,keys])=>`<div class="nav-group-label">${group}</div>`+keys.filter(key=>V[key]).map(key=>`<button class="nav-item" data-v="${key}">${V[key][0]}</button>`).join('')).join('');
 function theme(t){document.documentElement.dataset.theme=t;$('themeToggle').textContent=t=='dark'?'Mode clair':'Mode sombre';try{localStorage.setItem('dc_theme',t)}catch(e){}}
 let t0='light';try{t0=localStorage.getItem('dc_theme')||'light'}catch(e){}theme(t0);
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-v][role=link]:not(button)')){e.preventDefault();view=e.target.dataset.v;draw()}});
@@ -405,7 +417,7 @@ $('etsyOrdersSync').addEventListener('click',async event=>{
     const status = await response.json();
     authenticated=Boolean(status.authenticated);
     siteAdmin=Boolean(status.isSiteAdmin);
-    const adminNav=document.querySelector('[data-v="admin"]');if(adminNav)adminNav.style.display=siteAdmin?'':'none';
+    const adminNav=document.querySelector('[data-v="admin"]');if(adminNav)adminNav.style.display='';
     if(status.setupRequired){authMode='setup';$('authTitle').textContent='Créer le premier compte';$('authNameWrap').hidden=false;$('authName').required=true;$('authSubmit').textContent='Créer le compte';$('authRegister').hidden=true;}
   } catch {
     $('loginError').textContent = 'Impossible de joindre le serveur. Réessayez dans un instant.';
