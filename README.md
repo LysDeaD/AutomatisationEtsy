@@ -45,6 +45,10 @@ Set `DATABASE_URL` to the Neon pooled connection string, `ADMIN_PASSWORD` to a u
 
 Order synchronization uses the Etsy `transactions_r` permission. If the current Etsy connection lacks it, click **Autoriser les commandes Etsy** and accept the additional permission. Use **Synchroniser commandes** to import receipts and line items. The order page lets you record that you placed the supplier order manually, then submit the carrier and tracking code to Etsy. Etsy's `createReceiptShipment` endpoint requires `transactions_w` and Etsy approval for that endpoint; Etsy may return 403 even when the scope is granted. The API does not purchase AliExpress products or Etsy shipping labels. If the current connection lacks `transactions_w`, click **Autoriser l’expédition Etsy** and approve the renewed authorization.
 
+## Etsy delivery webhook
+
+Create an Etsy webhook for the order.delivered event with this callback URL: https://automatisation-etsy.onrender.com/api/etsy/webhook. Copy the signing secret Etsy generates into Render as ETSY_WEBHOOK_SECRET, then redeploy. The endpoint validates Etsy's signature and timestamp before updating the matching order. Etsy's webhook portal can send test events and shows delivery attempts.
+
 ## Supplier records
 
 Supplier records are stored in Neon. In the supplier form, paste an AliExpress product URL and click **Récupérer les infos AliExpress** to prefill the seller, lowest returned SKU price, first image, and delivery estimate. Check the exact variant, shipping price, and destination before saving. AliExpress does not provide our dispute-rate field through this lookup, so that remains manual. This lookup does not place orders.

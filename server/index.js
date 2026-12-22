@@ -8,7 +8,9 @@ const port = process.env.PORT || 3000;
 app.set("trust proxy", 1);
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-app.use(express.json());
+app.use(express.json({ verify: (req, _res, buffer) => {
+  if (req.originalUrl.split("?")[0] === "/api/etsy/webhook") req.rawBody = Buffer.from(buffer);
+} }));
 app.use(express.urlencoded({ extended: true }));
 app.use("/api", apiRouter);
 app.use("/css", express.static(path.join(projectDir, "css")));
