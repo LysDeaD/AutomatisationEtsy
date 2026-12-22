@@ -100,8 +100,15 @@ export async function completeAuthorization(code, state) {
   if (!/^\d+$/.test(userId)) throw new Error("Etsy returned an invalid user ID");
 
   const userShops = await etsyFetch(`${API_BASE}/application/users/${userId}/shops`, tokens.access_token);
-  const shops = Array.isArray(userShops.results) ? userShops.results : [];
-  if (!shops.length) throw new Error("No Etsy shop was returned for this account");
+  // Etsy's getShopByOwnerUserId endpoint returns one shop object, not a paginated results list.
+  const shops = Array.isArray(userShops.results)
+    ? userShops.results
+    : Array.isArray(userShops)
+      ? userShops
+      : userShops?.shop_id
+        ? [userShops]
+        : [];
+  if (!shops.length) throw new Error(`No Etsy shop was returned (response fields: ${Object.keys(userShops || {}).join(", ") || "none"})`);
 
   const client = await pool.connect();
   try {
@@ -242,6 +249,7 @@ export async function connectedShops() {
   );
   return result.rows;
 }
+
 
 
 
