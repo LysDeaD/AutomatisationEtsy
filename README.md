@@ -13,7 +13,7 @@ Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto'
 
 ## Neon schema
 
-Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, then `003_etsy_listings.sql`.
+Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, then `004_supplier_simulation.sql`.
 
 ## Etsy connection and listing sync
 
@@ -39,4 +39,4 @@ Order synchronization uses the Etsy `transactions_r` permission. If the current 
 
 Supplier records are stored in Neon. In the supplier form, paste an AliExpress product URL and click **Récupérer les infos AliExpress** to prefill the seller, lowest returned SKU price, first image, and delivery estimate. Check the exact variant, shipping price, and destination before saving. AliExpress does not provide our dispute-rate field through this lookup, so that remains manual. This lookup does not place orders.
 
-For the official product lookup, set `ALIEXPRESS_APP_KEY`, `ALIEXPRESS_APP_SECRET`, and `ALIEXPRESS_ACCESS_TOKEN` in Render. The access token is an authorized AliExpress session token, not the Etsy token. Product price and delivery-time lookup compares the hard-coded reference markets Germany (`DE`), United States (`US`), France (`FR`), Brazil (`BR`), and South Korea (`KR`). Results use euro prices and French language. The selected price saved in the supplier record uses the France result where available. Keep credentials in Render, never in the browser or Git. Access tokens expire; renew the token and update the Render environment variable when AliExpress requires reauthorization.
+Without all three AliExpress credentials, lookup returns clearly labelled fictional sample prices and delivery times for Germany (`DE`), United States (`US`), France (`FR`), Brazil (`BR`), and South Korea (`KR`). These records are marked as simulation in Neon. Run migration `004_supplier_simulation.sql` before deploying. With credentials configured, lookup uses the official API; API errors are shown and do not silently become simulation results. Official results use euros and French language. Keep credentials in Render, never in the browser or Git.

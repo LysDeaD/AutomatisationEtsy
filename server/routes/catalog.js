@@ -146,7 +146,7 @@ router.get("/shops/:shopId/suppliers", async (req, res) => {
       `SELECT f.id, f.product_id, p.name AS produit, f.name AS nom, f.product_url AS url,
               f.image_url AS img, f.item_price AS prix, f.shipping_price AS port,
               f.delivery_days AS jours, f.dispute_percent AS lit,
-              CASE WHEN f.blocked THEN 'Oui' ELSE 'Non' END AS bloque,
+              CASE WHEN f.blocked THEN 'Oui' ELSE 'Non' END AS bloque, f.is_simulated AS simulated,
               CASE WHEN p.selected_supplier_id = f.id THEN TRUE ELSE FALSE END AS selected
        FROM suppliers f JOIN products p ON p.id = f.product_id
        WHERE p.shop_id = $1 ORDER BY p.id, f.id`, [req.params.shopId]
@@ -182,6 +182,7 @@ router.post("/shops/:shopId/suppliers", async (req, res) => {
   const shipping = Number(req.body?.shipping || 0);
   const days = req.body?.days === "" || req.body?.days == null ? null : Number(req.body.days);
   const disputes = Number(req.body?.disputes || 0);
+  const simulated = req.body?.isSimulated === true;
   if (!asPositiveId(productId) || !name || name.length > 200 ||
       !Number.isFinite(price) || price < 0 || !Number.isFinite(shipping) || shipping < 0 ||
       (days !== null && (!asNonNegativeInt(days) || days > 365)) || !Number.isFinite(disputes) || disputes < 0 || disputes > 100 ||
@@ -194,9 +195,9 @@ router.post("/shops/:shopId/suppliers", async (req, res) => {
     const product = await client.query("SELECT id FROM products WHERE id=$1 AND shop_id=$2", [productId, req.params.shopId]);
     if (!product.rowCount) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Product not found" }); }
     const inserted = await client.query(
-      `INSERT INTO suppliers (product_id, name, product_url, image_url, item_price, shipping_price, delivery_days, dispute_percent)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [productId, name, url, image, price, shipping, days, disputes]
+      `INSERT INTO suppliers (product_id, name, product_url, image_url, item_price, shipping_price, delivery_days, dispute_percent, is_simulated)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [productId, name, url, image, price, shipping, days, disputes, simulated]
     );
     await client.query("COMMIT");
     res.status(201).json({ id: Number(inserted.rows[0].id) });
@@ -215,15 +216,16 @@ router.put("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
   const price = Number(req.body?.price), shipping = Number(req.body?.shipping || 0);
   const days = req.body?.days === "" || req.body?.days == null ? null : Number(req.body.days);
   const disputes = Number(req.body?.disputes || 0), blocked = req.body?.blocked === true;
+  const simulated = req.body?.isSimulated === true;
   if (!name || name.length > 200 || !Number.isFinite(price) || price < 0 || !Number.isFinite(shipping) || shipping < 0 ||
       (days !== null && (!asNonNegativeInt(days) || days > 365)) || !Number.isFinite(disputes) || disputes < 0 || disputes > 100 ||
       (url && !/^https:\/\//i.test(url)) || (image && !/^https:\/\//i.test(image))) return res.status(400).json({ error: "Invalid supplier fields" });
   try {
     const result = await pool.query(
       `UPDATE suppliers f SET name=$1, product_url=$2, image_url=$3, item_price=$4, shipping_price=$5,
-         delivery_days=$6, dispute_percent=$7, blocked=$8, updated_at=NOW()
-       FROM products p WHERE f.product_id=p.id AND p.shop_id=$9 AND f.id=$10 RETURNING f.id`,
-      [name, url, image, price, shipping, days, disputes, blocked, req.params.shopId, req.params.supplierId]
+         delivery_days=$6, dispute_percent=$7, blocked=$8, is_simulated=$9, updated_at=NOW()
+       FROM products p WHERE f.product_id=p.id AND p.shop_id=$10 AND f.id=$11 RETURNING f.id`,
+      [name, url, image, price, shipping, days, disputes, blocked, simulated, req.params.shopId, req.params.supplierId]
     );
     if (!result.rowCount) return res.status(404).json({ error: "Supplier not found" });
     res.json({ id: Number(result.rows[0].id) });

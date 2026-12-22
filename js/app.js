@@ -126,7 +126,7 @@ if(t==2&&r.valeur!=='')D.four.forEach(f=>{if(f.bloque=='Non'&&+f.lit>+r.valeur){
 if(t==3)D.prod.filter(p=>mg(p).pc<+r.valeur).forEach(p=>act('Alerte marge : '+p.nom));
 if(t==4&&r.valeur)D.msg.forEach(m=>{if(!m.rep&&m.texte.toLowerCase().includes(r.valeur.toLowerCase())){m.rep=r.message;act('Réponse à '+m.client)}})});
 log(n+' action(s) simulée(s)','Bot')}
-function form(k,i){edit={k,i};const o=D[k][i]||{};$('fields').innerHTML=SC[k].map(([key,l,t])=>{const opts=typeof t=='function'?t():Array.isArray(t)?t:0,v=esc(o[key]);return`<label>${l}${opts?`<select class="input-mini" name="${key}">${opts.map(x=>`<option ${x==o[key]?'selected':''}>${esc(x)}</option>`).join('')}</select>`:t=='area'?`<textarea class="input-mini" name="${key}" rows="3">${v}</textarea>`:`<input class="input-mini" name="${key}" type="${t||'text'}" step="any" value="${v}" ${/url|img|message|valeur/.test(key)?'':'required'}>`}</label>`}).join('');if(k==='four')$('fields').insertAdjacentHTML('beforeend','<p><button class="btn small" type="button" data-a="lookupAli">Récupérer les infos AliExpress</button> <span id="aliLookupStatus" class="note"></span></p>');$('dlg').showModal()}
+function form(k,i){edit={k,i,simulated:Boolean(D[k][i]?.simulated)};const o=D[k][i]||{};$('fields').innerHTML=SC[k].map(([key,l,t])=>{const opts=typeof t=='function'?t():Array.isArray(t)?t:0,v=esc(o[key]);return`<label>${l}${opts?`<select class="input-mini" name="${key}">${opts.map(x=>`<option ${x==o[key]?'selected':''}>${esc(x)}</option>`).join('')}</select>`:t=='area'?`<textarea class="input-mini" name="${key}" rows="3">${v}</textarea>`:`<input class="input-mini" name="${key}" type="${t||'text'}" step="any" value="${v}" ${/url|img|message|valeur/.test(key)?'':'required'}>`}</label>`}).join('');if(k==='four')$('fields').insertAdjacentHTML('beforeend','<p><button class="btn small" type="button" data-a="lookupAli">Récupérer les infos AliExpress</button> <span id="aliLookupStatus" class="note"></span></p>');$('dlg').showModal()}
 $('f').addEventListener('submit',async e=>{
   e.preventDefault();
   const{k,i}=edit,v=Object.fromEntries(new FormData($('f')));
@@ -148,13 +148,14 @@ $('f').addEventListener('submit',async e=>{
     const existing=D.four[i];
     const product=D.prod.find(p=>p.nom===v.produit);
     if(!product){alert('Sélectionne un produit de la boutique.');return}
-    const body={productId:product.id,name:v.nom,url:v.url,image:v.img,price:Number(v.prix),shipping:Number(v.port),days:v.jours===''?null:Number(v.jours),disputes:Number(v.lit),blocked:v.bloque==='Oui'};
+    const body={productId:product.id,name:v.nom,url:v.url,image:v.img,price:Number(v.prix),shipping:Number(v.port),days:v.jours===''?null:Number(v.jours),disputes:Number(v.lit),blocked:v.bloque==='Oui',isSimulated:Boolean(edit.simulated)};
+    if(edit.simulated&&!confirm('MODE SIMULATION : ces données fictives seront enregistrées dans Neon. Continuer ?'))return;
     try{
       const response=await fetch(existing?.id?`/api/shops/${activeShopId}/suppliers/${existing.id}`:`/api/shops/${activeShopId}/suppliers`,{method:existing?.id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||'Enregistrement du fournisseur impossible');
       await Promise.all([loadLiveSuppliers(),loadLiveProducts()]);
-      $('dlg').close();draw();
+      $('dlg').close();if(edit.simulated)alert('Fournisseur simulé enregistré. Les prix et délais sont fictifs.');draw();
     }catch(error){alert(error.message)}
     return;
   }
@@ -183,12 +184,13 @@ if(a==='lookupAli'){
   try{
     const response=await fetch(`/api/shops/${activeShopId}/suppliers/lookup`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});
     const result=await response.json();if(!response.ok)throw new Error(result.error||'Lecture AliExpress impossible');
+    edit.simulated=Boolean(result.simulated);
     $('fields').querySelector('[name="nom"]').value=result.name||'';
     if(result.price!==null)$('fields').querySelector('[name="prix"]').value=Number(result.price).toFixed(2);
     if(result.deliveryDays)$('fields').querySelector('[name="jours"]').value=result.deliveryDays;
     if(result.image)$('fields').querySelector('[name="img"]').value=result.image;
     const markets=(result.markets||[]).map(m=>`<tr><td>${esc(m.country)}</td><td>${m.price===null?'—':`${Number(m.price).toFixed(2)} ${esc(m.currency)}`}</td><td>${m.deliveryDays?`${m.deliveryDays} j`:'—'}</td></tr>`).join('');
-    status.innerHTML=`Prix du produit par pays (hors transport)${result.skuCount?` · ${result.skuCount} variante(s)`:''}<div class="table-wrap"><table><thead><tr><th>Pays</th><th>Prix dès</th><th>Délai</th></tr></thead><tbody>${markets}</tbody></table></div>${result.failedMarkets?`<span class="note">${result.failedMarkets} pays sans résultat.</span>`:''} Vérifie la variante avant d’enregistrer.`;
+    status.innerHTML=`${result.simulated?'<strong>MODE SIMULATION — données fictives, aucune lecture AliExpress réelle.</strong><br>':'Prix réels retournés par AliExpress. '}Prix indicatifs par pays (hors transport)${result.skuCount?` · ${result.skuCount} variante(s)`:''}<div class="table-wrap"><table><thead><tr><th>Pays</th><th>Prix dès</th><th>Délai</th></tr></thead><tbody>${markets}</tbody></table></div>${result.failedMarkets?`<span class="note">${result.failedMarkets} pays sans résultat.</span>`:''} Vérifie la variante avant d’enregistrer.`;
   }catch(error){status.textContent=error.message}
   finally{button.disabled=false}
   return;
@@ -237,7 +239,7 @@ async function loadLiveSuppliers(){
   const response=await fetch(`/api/shops/${activeShopId}/suppliers`);
   const result=await response.json();
   if(!response.ok)throw new Error(result.error||'Chargement des fournisseurs impossible');
-  D.four=result.map(f=>({id:Number(f.id),productId:Number(f.product_id),produit:f.produit,nom:f.nom,prix:Number(f.prix),port:Number(f.port),jours:f.jours===null?null:Number(f.jours),lit:Number(f.lit),bloque:f.bloque,url:f.url||'',img:f.img||'',hist:[Number(f.prix)],selected:f.selected}));
+  D.four=result.map(f=>({id:Number(f.id),productId:Number(f.product_id),produit:f.produit,nom:f.nom,prix:Number(f.prix),port:Number(f.port),jours:f.jours===null?null:Number(f.jours),lit:Number(f.lit),bloque:f.bloque,url:f.url||'',img:f.img||'',hist:[Number(f.prix)],selected:f.selected,simulated:Boolean(f.simulated)}));
 }
 function showShopSetup(){
   $('main').innerHTML=`<div class="card"><h2>Connecter Etsy ou créer une boutique</h2><p class="note">Connecte ta boutique Etsy pour importer ses fiches et ses commandes.</p><p><button id="etsyConnectSetup" class="btn primary" type="button">Connecter Etsy</button></p><p class="note">Tu peux aussi créer une boutique manuellement ci-dessous.</p><form id="shopSetupForm"><p><label>Nom de la boutique<br><input name="name" class="input-mini" maxlength="120" required placeholder="Ex. Ma boutique Etsy"></label></p><p><label>Plateforme<br><select name="platform" class="input-mini"><option value="etsy">Etsy</option><option value="manual">Autre / manuel</option></select></label></p><button class="btn primary" type="submit">Créer la boutique</button><p id="shopSetupError" class="note" role="alert"></p></form></div>`;

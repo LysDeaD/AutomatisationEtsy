@@ -80,8 +80,16 @@ async function lookupCountry(productId, country, { appKey, appSecret, accessToke
 }
 
 export async function lookupAliExpressProduct(productUrl) {
-  const credentials = config();
   const productId = extractAliExpressProductId(productUrl);
+  const configured = process.env.ALIEXPRESS_APP_KEY && process.env.ALIEXPRESS_APP_SECRET && process.env.ALIEXPRESS_ACCESS_TOKEN;
+  if (!configured) {
+    const samples = { DE: [10.49, 16], US: [11.99, 22], FR: [9.99, 15], BR: [13.49, 28], KR: [12.49, 20] };
+    const markets = REFERENCE_COUNTRIES.map(country => ({ country, price: samples[country][0], currency: TARGET_CURRENCY, deliveryDays: samples[country][1] }));
+    return { simulated: true, name: "Fournisseur AliExpress (simulation)", productId, url: productUrl,
+      price: 9.99, currency: TARGET_CURRENCY, deliveryDays: 15, image: "", skuCount: 1,
+      markets, failedMarkets: 0 };
+  }
+  const credentials = config();
   const settled = await Promise.allSettled(REFERENCE_COUNTRIES.map(country => lookupCountry(productId, country, credentials)));
   const markets = settled.filter(item => item.status === "fulfilled").map(item => item.value);
   if (!markets.length) {
@@ -91,6 +99,7 @@ export async function lookupAliExpressProduct(productUrl) {
   const primary = markets.find(market => market.country === "FR") || markets[0];
   return {
     ...primary,
+    simulated: false,
     url: `https://www.aliexpress.com/item/${primary.productId || productId}.html`,
     markets,
     failedMarkets: settled.filter(item => item.status === "rejected").length,
