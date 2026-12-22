@@ -23,7 +23,7 @@ router.get("/automation/api-pause", async (req, res) => {
     res.json({ paused: result.rows[0].api_paused });
   } catch (error) {
     console.error("API pause status failed:", error.message);
-    res.status(503).json({ error: "Impossible de lire l’état des connexions API." });
+    res.status(503).json({ error: error.code === "42703" ? "Applique la migration 014_user_api_pause.sql dans Neon." : "Impossible de lire l’état des connexions API." });
   }
 });
 router.post("/automation/api-pause", async (req, res) => {
@@ -36,7 +36,7 @@ router.post("/automation/api-pause", async (req, res) => {
     res.json({ paused });
   } catch (error) {
     console.error("API pause toggle failed:", error.message);
-    res.status(503).json({ error: "Impossible de modifier l’état des connexions API." });
+    res.status(503).json({ error: error.code === "42703" ? "Applique la migration 014_user_api_pause.sql dans Neon." : "Impossible de modifier l’état des connexions API." });
   }
 });
 

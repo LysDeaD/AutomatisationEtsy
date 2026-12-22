@@ -87,6 +87,6 @@ export async function requireApiActive(req, res, next) {
     next();
   } catch (error) {
     console.error("API pause check failed:", error.message);
-    res.status(503).json({ error: "Impossible de vérifier l’état des connexions API." });
+    res.status(503).json({ error: error.code === "42703" ? "Applique la migration 014_user_api_pause.sql dans Neon pour activer le contrôle des API." : "Impossible de vérifier l’état des connexions API." });
   }
 }
