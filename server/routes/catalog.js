@@ -55,7 +55,8 @@ router.get("/shops/:shopId/products", async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT p.id, p.shop_id, p.name AS nom, p.sale_price AS v,
-              p.sales_count AS ventes, p.etsy_views AS vues, p.etsy_listing_url, p.demand_score AS dem,
+              p.sales_count AS ventes, p.etsy_views AS vues, p.etsy_quantity, p.etsy_out_of_stock,
+              p.etsy_listing_state, p.etsy_listing_url, p.demand_score AS dem,
               p.competition_score AS conc, p.selected_supplier_id,
               s.name AS f, p.created_at, p.updated_at
        FROM products p

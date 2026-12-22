@@ -221,16 +221,19 @@ export async function syncActiveListings(shopId) {
     for (const listing of listingsToSave) {
       await client.query(
         `INSERT INTO products
-           (shop_id, name, sale_price, sales_count, etsy_listing_id, etsy_listing_state, etsy_listing_url, etsy_views)
-         VALUES ($1, $2, $3, 0, $4, $5, $6, $7)
+           (shop_id, name, sale_price, sales_count, etsy_listing_id, etsy_listing_state, etsy_listing_url, etsy_views, etsy_quantity)
+         VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8)
          ON CONFLICT (shop_id, etsy_listing_id) WHERE etsy_listing_id IS NOT NULL
          DO UPDATE SET name = EXCLUDED.name, sale_price = EXCLUDED.sale_price,
            etsy_listing_state = EXCLUDED.etsy_listing_state, etsy_listing_url = EXCLUDED.etsy_listing_url,
            etsy_views = EXCLUDED.etsy_views,
+           etsy_quantity = COALESCE(EXCLUDED.etsy_quantity, products.etsy_quantity),
+           etsy_out_of_stock = CASE WHEN EXCLUDED.etsy_quantity IS NULL THEN products.etsy_out_of_stock ELSE EXCLUDED.etsy_quantity = 0 END,
            updated_at = NOW()`,
         [shopId, String(listing.title || `Etsy listing ${listing.listing_id}`).slice(0, 200),
          listingPrice(listing.price), String(listing.listing_id), String(listing.state || "active"),
-         listing.url || null, Number.isFinite(Number(listing.views)) ? Number(listing.views) : null]
+         listing.url || null, Number.isFinite(Number(listing.views)) ? Number(listing.views) : null,
+         Number.isFinite(Number(listing.quantity)) ? Number(listing.quantity) : null]
       );
     }
     await client.query("COMMIT");
@@ -241,6 +244,95 @@ export async function syncActiveListings(shopId) {
   } finally {
     client.release();
   }
+}
+
+// Etsy sends notifications for individual objects. Fetch the authoritative current
+// object instead of trusting the small webhook payload to contain every field.
+export async function processEtsyWebhook(payload) {
+  const eventType = String(payload?.event_type || "");
+  const externalShopId = String(payload?.shop_id || "");
+  if (!/^\d+$/.test(externalShopId)) throw new Error("Etsy webhook is missing shop ID");
+  const shopResult = await pool.query(
+    `SELECT s.id, s.external_shop_id FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.platform='etsy' AND s.external_shop_id=$1`, [externalShopId]
+  );
+  if (!shopResult.rowCount) return { ignored: true };
+  const shopId = shopResult.rows[0].id;
+
+  if (eventType.startsWith("order.")) {
+    const resourceUrl = new URL(String(payload.resource_url || ""));
+    if (!["api.etsy.com", "openapi.etsy.com"].includes(resourceUrl.hostname)) throw new Error("Unexpected Etsy resource host");
+    const receiptMatch = resourceUrl.pathname.match(/\/receipts\/(\d+)\/?$/);
+    if (!receiptMatch || !["order.paid", "order.shipped", "order.delivered", "order.canceled"].includes(eventType)) {
+      throw new Error("Invalid Etsy order webhook");
+    }
+    const status = ({"order.paid":"received", "order.shipped":"shipped", "order.delivered":"delivered", "order.canceled":"cancelled"})[eventType];
+    await pool.query(
+      `INSERT INTO orders(shop_id,external_order_id,status,sale_amount) VALUES($1,$2,$3,0)
+       ON CONFLICT(shop_id,external_order_id) DO UPDATE SET
+         status=CASE WHEN orders.status='cancelled' OR (orders.status='delivered' AND EXCLUDED.status IN ('received','shipped'))
+           OR (orders.status='shipped' AND EXCLUDED.status='received') THEN orders.status ELSE EXCLUDED.status END,
+         updated_at=NOW()`, [shopId, receiptMatch[1], status]
+    );
+    return { ok: true };
+  }
+
+  if (eventType.startsWith("listing.")) {
+    const listingId = String(payload.listing_id || new URL(String(payload.resource_url || "")).pathname.match(/\/listings\/(\d+)/)?.[1] || "");
+    if (!/^\d+$/.test(listingId) || !["listing.created", "listing.updated", "listing.deleted"].includes(eventType)) throw new Error("Invalid Etsy listing webhook");
+    if (eventType === "listing.deleted") {
+      await pool.query(`UPDATE products SET etsy_listing_state='deleted', etsy_quantity=0, etsy_out_of_stock=TRUE, updated_at=NOW()
+        WHERE shop_id=$1 AND etsy_listing_id=$2`, [shopId, listingId]);
+      return { ok: true };
+    }
+    const token = await validAccessToken(shopId);
+    const listing = await etsyFetch(`${API_BASE}/application/shops/${externalShopId}/listings/${listingId}`, token);
+    const item = listing.results?.[0] || listing;
+    await pool.query(
+      `INSERT INTO products(shop_id,name,sale_price,sales_count,etsy_listing_id,etsy_listing_state,etsy_listing_url,etsy_views,etsy_quantity,etsy_out_of_stock)
+       VALUES($1,$2,$3,0,$4,$5,$6,$7,$8,CASE WHEN $8::int IS NULL THEN NULL ELSE $8::int=0 END)
+       ON CONFLICT(shop_id,etsy_listing_id) WHERE etsy_listing_id IS NOT NULL DO UPDATE SET
+         name=EXCLUDED.name,sale_price=EXCLUDED.sale_price,etsy_listing_state=EXCLUDED.etsy_listing_state,
+         etsy_listing_url=EXCLUDED.etsy_listing_url,etsy_views=COALESCE(EXCLUDED.etsy_views,products.etsy_views),
+         etsy_quantity=COALESCE(EXCLUDED.etsy_quantity,products.etsy_quantity),
+         etsy_out_of_stock=CASE WHEN EXCLUDED.etsy_quantity IS NULL THEN products.etsy_out_of_stock ELSE EXCLUDED.etsy_out_of_stock END,
+         updated_at=NOW()`,
+      [shopId,String(item.title || `Etsy listing ${listingId}`).slice(0,200),listingPrice(item.price),listingId,
+       String(item.state || "active"),item.url || null,Number.isFinite(Number(item.views)) ? Number(item.views) : null,
+       Number.isFinite(Number(item.quantity)) ? Number(item.quantity) : null]
+    );
+    return { ok: true };
+  }
+
+  if (eventType.startsWith("inventory.")) {
+    const listingId = String(payload.listing_id || "");
+    const productId = String(payload.product_id || "");
+    if (!/^\d+$/.test(listingId) || !/^\d+$/.test(productId) ||
+      !["inventory.created", "inventory.updated", "inventory.deleted", "inventory.out_of_stock"].includes(eventType)) {
+      throw new Error("Invalid Etsy inventory webhook");
+    }
+    const token = await validAccessToken(shopId);
+    // Read the listing's full inventory so deleting one variant does not hide stock
+    // in the other variants. Etsy exposes this separately from listing details.
+    const inventory = await etsyFetch(`${API_BASE}/application/listings/${listingId}/inventory`, token);
+    const products = Array.isArray(inventory.products) ? inventory.products : [];
+    const offerings = products.flatMap(item => Array.isArray(item.offerings) ? item.offerings : []);
+    await pool.query(
+      `UPDATE products SET etsy_quantity=(
+         SELECT COALESCE(SUM(GREATEST(0,COALESCE((o->>'quantity')::int,0))),0)
+         FROM jsonb_array_elements($3::jsonb) o
+         WHERE COALESCE((o->>'is_enabled')::boolean,false) AND NOT COALESCE((o->>'is_deleted')::boolean,false)
+       ),
+       etsy_out_of_stock=NOT EXISTS (
+         SELECT 1 FROM jsonb_array_elements($3::jsonb) o
+         WHERE COALESCE((o->>'is_enabled')::boolean,false) AND NOT COALESCE((o->>'is_deleted')::boolean,false)
+           AND COALESCE((o->>'quantity')::int,0)>0
+       ), updated_at=NOW() WHERE shop_id=$1 AND etsy_listing_id=$2`,
+      [shopId, listingId, JSON.stringify(offerings)]
+    );
+    return { ok: true };
+  }
+  return { ignored: true };
 }
 function receiptStatus(receipt, deliveredByEtsy = false) {
   const normalized = String(receipt?.status || "").trim().toLowerCase();
