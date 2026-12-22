@@ -106,7 +106,14 @@ problems=()=>table(['Priorité','Problème détecté','Accès direct'],[...late(
 // Navigation enrichie
 V.formulas=V.formulas;V.vocabulary=V.vocabulary;
 const navExtra=['addproduct','formulas','vocabulary'];
-$('storeSelect').addEventListener('change',e=>{Object.keys(D).forEach(k=>{storeData[currentStore][k]=JSON.parse(JSON.stringify(D[k]))});currentStore=e.target.value;Object.keys(D).forEach(k=>{D[k]=JSON.parse(JSON.stringify(storeData[currentStore][k]||[]))});log('Changement de boutique : '+STORE_NAMES[currentStore]);draw()});
+$('storeSelect').addEventListener('change',async e=>{
+  if(!liveShops.length)return;
+  activeShopId=Number(e.target.value);
+  localStorage.setItem('dc_shop_id',String(activeShopId));
+  currentStore=String(activeShopId);
+  await loadLiveProducts();
+  draw();
+});
 
 function sim(){if(!$('sv'))return;const m=marge(+$('sv').value,+$('sc').value);$('res').innerHTML=badge(eur(m.n)+' ('+m.pc.toFixed(1)+' %)',m.pc<seuil()?'bad':'ok')}
 function draw(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.v==view));$('title').textContent=V[view][0];$('main').innerHTML=V[view][1]();$('pauseBtn').textContent=paused?'Reprendre le bot':'Mettre le bot en pause';window.htmx&&htmx.process($('main'));sim();storeSwitch()}
@@ -119,10 +126,28 @@ if(t==3)D.prod.filter(p=>mg(p).pc<+r.valeur).forEach(p=>act('Alerte marge : '+p.
 if(t==4&&r.valeur)D.msg.forEach(m=>{if(!m.rep&&m.texte.toLowerCase().includes(r.valeur.toLowerCase())){m.rep=r.message;act('Réponse à '+m.client)}})});
 log(n+' action(s) simulée(s)','Bot')}
 function form(k,i){edit={k,i};const o=D[k][i]||{};$('fields').innerHTML=SC[k].map(([key,l,t])=>{const opts=typeof t=='function'?t():Array.isArray(t)?t:0,v=esc(o[key]);return`<label>${l}${opts?`<select class="input-mini" name="${key}">${opts.map(x=>`<option ${x==o[key]?'selected':''}>${esc(x)}</option>`).join('')}</select>`:t=='area'?`<textarea class="input-mini" name="${key}" rows="3">${v}</textarea>`:`<input class="input-mini" name="${key}" type="${t||'text'}" step="any" value="${v}" ${/url|img|message|valeur/.test(key)?'':'required'}>`}</label>`}).join('');$('dlg').showModal()}
-$('f').addEventListener('submit',e=>{e.preventDefault();const{k,i}=edit,v=Object.fromEntries(new FormData($('f')));const o=D[k][i]||(k=='four'?{hist:[+v.prix]}:{});
-if(k=='four'&&i>=0&&+v.prix!=+o.prix)o.hist.push(+v.prix);
-if(k=='prod'&&o.nom&&o.nom!=v.nom)[...D.four,...D.cmd,...D.avis].forEach(x=>{if(x.produit==o.nom)x.produit=v.nom});
-Object.assign(o,v);if(i<0)D[k].push(o);log((i<0?'Ajout : ':'Modification : ')+(o.nom||o.motif||o.mot||o.num||o.produit));$('dlg').close();draw()});
+$('f').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const{k,i}=edit,v=Object.fromEntries(new FormData($('f')));
+  if(k==='prod'&&activeShopId){
+    const body={name:v.nom,salePrice:Number(v.v),salesCount:Number(v.ventes),demandScore:v.dem===''?null:Number(v.dem),competitionScore:v.conc===''?null:Number(v.conc)};
+    try{
+      const existing=D.prod[i];
+      const url=existing?`/api/shops/${activeShopId}/products/${existing.id}`:`/api/shops/${activeShopId}/products`;
+      const response=await fetch(url,{method:existing?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||'Échec de l’enregistrement');
+      await loadLiveProducts();
+      log((existing?'Modification : ':'Ajout : ')+result.nom);
+      $('dlg').close();draw();
+    }catch(error){alert(error.message)}
+    return;
+  }
+  const o=D[k][i]||(k==='four'?{hist:[+v.prix]}:{});
+  if(k==='four'&&i>=0&&+v.prix!=+o.prix)o.hist.push(+v.prix);
+  if(k==='prod'&&o.nom&&o.nom!=v.nom)[...D.four,...D.cmd,...D.avis].forEach(x=>{if(x.produit==o.nom)x.produit=v.nom});
+  Object.assign(o,v);if(i<0)D[k].push(o);log((i<0?'Ajout : ':'Modification : ')+(o.nom||o.motif||o.mot||o.num||o.produit));$('dlg').close();draw();
+});
 const G={overview:'Pilotage',finance:'Business',auto:'Système'};
 $('nav').innerHTML=Object.entries(V).map(([k,v])=>(G[k]?`<div class="nav-group-label">${G[k]}</div>`:'')+`<button class="nav-item" data-v="${k}">${v[0]}</button>`).join('');
 function theme(t){document.documentElement.dataset.theme=t;$('themeToggle').textContent=t=='dark'?'Mode clair':'Mode sombre';try{localStorage.setItem('dc_theme',t)}catch(e){}}
@@ -140,7 +165,11 @@ if(a=='copy'){navigator.clipboard?.writeText(D.tpl[id].texte);b.textContent='Cop
 if(a=='test'){b.textContent='Test simulé';return}
 if(a=='in'||a=='out'){$('login').hidden=a=='in';C.unshift([now(),a=='in'?'Connexion (démo)':'Déconnexion']);return draw()}
 if(a=='csv'){const x=document.createElement('a');x.href=URL.createObjectURL(new Blob(['\ufeffProduit;Ventes;Revenu;Dépenses;Marge nette\n'+D.prod.map(p=>[p.nom,p.ventes,p.v*p.ventes,actif(p)?cost(actif(p))*p.ventes:0,mg(p).n*p.ventes].join(';')).join('\n')],{type:'text/csv'}));x.download='comptabilite-demo.csv';x.click();return}
-if(a=='del'){if(b.textContent!='Confirmer'){b.textContent='Confirmer';return}D[k].splice(+i,1);log('Suppression')}
+if(a==='del'){
+  if(b.textContent!=='Confirmer'){b.textContent='Confirmer';return}
+  if(k==='prod'&&activeShopId){const product=D.prod[Number(i)];fetch(`/api/shops/${activeShopId}/products/${product.id}`,{method:'DELETE'}).then(async response=>{if(!response.ok){const result=await response.json();throw new Error(result.error||'Suppression impossible')}await loadLiveProducts();log('Produit supprimé');draw()}).catch(error=>alert(error.message));return}
+  D[k].splice(+i,1);log('Suppression')
+}
 else if(a=='go')view=id;
 else if(a=='pie')pie=id;
 else if(a=='mode')analyticsMode=id;
@@ -151,23 +180,68 @@ else if(a=='next'){const o=D.cmd.find(o=>o.num==id),s=ST.indexOf(o.statut);if(pa
 else if(a=='use'){const f=D.four[id];D.prod.find(p=>p.nom==f.produit).f=f.nom;log('Fournisseur choisi : '+f.nom)}
 draw()});
 draw();
+let liveShops=[];
+let activeShopId=null;
+async function loadLiveProducts(){
+  if(!activeShopId){D.prod=[];return}
+  const response=await fetch(`/api/shops/${activeShopId}/products`);
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error||'Chargement des produits impossible');
+  D.prod=result.map(p=>({id:Number(p.id),nom:p.nom,v:Number(p.v),ventes:Number(p.ventes),dem:p.dem===null?0:Number(p.dem),conc:p.conc===null?0:Number(p.conc),f:p.f||''}));
+}
+function showShopSetup(){
+  $('main').innerHTML=`<div class="card"><h2>Créer votre première boutique</h2><p class="note">Les produits seront enregistrés dans Neon et associés à cette boutique.</p><form id="shopSetupForm"><p><label>Nom de la boutique<br><input name="name" class="input-mini" maxlength="120" required placeholder="Ex. Ma boutique Etsy"></label></p><p><label>Plateforme<br><select name="platform" class="input-mini"><option value="etsy">Etsy</option><option value="manual">Autre / manuel</option></select></label></p><button class="btn primary" type="submit">Créer la boutique</button><p id="shopSetupError" class="note" role="alert"></p></form></div>`;
+  $('shopSetupForm').addEventListener('submit',async event=>{
+    event.preventDefault();
+    const form=Object.fromEntries(new FormData(event.currentTarget));
+    try{
+      const response=await fetch('/api/shops',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(form)});
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||'Création impossible');
+      await initializeCatalog();
+    }catch(error){$('shopSetupError').textContent=error.message}
+  });
+}
+async function initializeCatalog(){
+  const response=await fetch('/api/shops');
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error||'Chargement des boutiques impossible');
+  liveShops=result;
+  const selector=$('storeSelect');
+  selector.replaceChildren(...liveShops.map(shop=>{const option=document.createElement('option');option.value=shop.id;option.textContent=shop.name;return option}));
+  if(!liveShops.length){activeShopId=null;showShopSetup();return}
+  const stored=Number(localStorage.getItem('dc_shop_id'));
+  activeShopId=liveShops.some(shop=>Number(shop.id)===stored)?stored:Number(liveShops[0].id);
+  currentStore=String(activeShopId);
+  selector.value=String(activeShopId);
+  selector.onchange=async event=>{
+    activeShopId=Number(event.target.value);
+    currentStore=String(activeShopId);
+    localStorage.setItem('dc_shop_id',currentStore);
+    try{await loadLiveProducts();draw()}catch(error){alert(error.message)}
+  };
+  localStorage.setItem('dc_shop_id',currentStore);
+  await loadLiveProducts();
+  draw();
+}
 (async function initializeAdminAccess(){
   const login = $('login');
   const layout = $('appLayout');
+  let authenticated=false;
   try {
     const response = await fetch('/api/auth/status');
     const status = await response.json();
-    if (status.authenticated) {
-      layout.hidden = false;
-      login.hidden = true;
-    } else {
-      layout.hidden = true;
-      login.hidden = false;
-    }
+    authenticated=Boolean(status.authenticated);
   } catch {
-    layout.hidden = true;
-    login.hidden = false;
     $('loginError').textContent = 'Impossible de joindre le serveur. Réessayez dans un instant.';
+  }
+  if(authenticated){
+    layout.hidden=false;
+    login.hidden=true;
+    try{await initializeCatalog()}catch(error){$('main').innerHTML=`<div class="card"><h2>Chargement impossible</h2><p>${esc(error.message)}</p><button class="btn primary" onclick="location.reload()">Réessayer</button></div>`}
+  }else{
+    layout.hidden=true;
+    login.hidden=false;
   }
 
   $('loginForm').addEventListener('submit', async event => {
@@ -197,4 +271,6 @@ draw();
     location.reload();
   });
 })();
+
+
 

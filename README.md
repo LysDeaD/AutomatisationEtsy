@@ -15,17 +15,11 @@ Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto'
 
 Run `server/db/migrations/001_initial_schema.sql` in the Neon SQL Editor once.
 
-## API starter routes
+## Connected screen
 
-After administrator login, the protected API supports:
+After administrator login, the dashboard loads the real shops and products from Neon. If there are no shops yet, it offers a form to create the first one. In the Products screen, add, edit, and delete operations are saved through the protected API.
 
-- `GET /api/shops` to list shops.
-- `POST /api/shops` with `{ "name": "My Etsy shop", "platform": "etsy" }` to create one.
-- `GET /api/shops/:shopId/products` to list products.
-- `POST /api/shops/:shopId/products` to create a product with `name`, `salePrice`, and optional sales/demand/competition values.
-- `PUT` and `DELETE /api/shops/:shopId/products/:productId` to update or remove one.
-
-The browser dashboard still uses demonstration data; these routes are the backend foundation for the next UI integration step.
+The other dashboard sections still use demonstration data. Supplier, order, and automation persistence will be connected in later steps.
 
 ## Render environment
 
