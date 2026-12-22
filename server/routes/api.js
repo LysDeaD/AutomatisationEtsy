@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { isAuthenticated, login, logout, requireAuth } from "../auth.js";
 import { checkDatabase } from "../db/index.js";
+import catalogRouter from "./catalog.js";
 
 const router = Router();
 
@@ -19,6 +20,9 @@ router.get("/health/db", async (_req, res) => {
   }
 });
 
+router.use(catalogRouter);
 router.get("/", (_req, res) => res.status(200).json({ message: "API prête" }));
 
 export default router;
+
+

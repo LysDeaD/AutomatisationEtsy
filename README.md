@@ -15,6 +15,18 @@ Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto'
 
 Run `server/db/migrations/001_initial_schema.sql` in the Neon SQL Editor once.
 
+## API starter routes
+
+After administrator login, the protected API supports:
+
+- `GET /api/shops` to list shops.
+- `POST /api/shops` with `{ "name": "My Etsy shop", "platform": "etsy" }` to create one.
+- `GET /api/shops/:shopId/products` to list products.
+- `POST /api/shops/:shopId/products` to create a product with `name`, `salePrice`, and optional sales/demand/competition values.
+- `PUT` and `DELETE /api/shops/:shopId/products/:productId` to update or remove one.
+
+The browser dashboard still uses demonstration data; these routes are the backend foundation for the next UI integration step.
+
 ## Render environment
 
 Set `DATABASE_URL` to the Neon pooled connection string. Set `ADMIN_PASSWORD` to a unique administrator password. Set `AUTH_SECRET` to the generated random value. Keep all three out of GitHub and browser-side code.
