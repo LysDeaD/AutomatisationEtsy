@@ -13,7 +13,7 @@ Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto'
 
 ## Neon schema
 
-Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, `007_user_integrations.sql`, `008_supplier_market_data.sql`, `009_etsy_sales_by_listing.sql`, `010_etsy_views_audit.sql`, `011_order_workflow.sql`, `012_etsy_webhook_inventory.sql`, `013_etsy_listing_images.sql`, `014_user_api_pause.sql`, then `015_audit_shop_reference.sql`.
+Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, `007_user_integrations.sql`, `008_supplier_market_data.sql`, `009_etsy_sales_by_listing.sql`, `010_etsy_views_audit.sql`, `011_order_workflow.sql`, `012_etsy_webhook_inventory.sql`, `013_etsy_listing_images.sql`, `014_user_api_pause.sql`, `015_audit_shop_reference.sql`, then `016_site_administrator.sql`.
 
 Migration `005_user_accounts.sql` creates the user-account table and adds an optional owner reference to shops. Existing shops remain unassigned until the account migration step assigns them. Do not remove the legacy admin login yet; multi-user login and ownership checks are introduced in following steps.
 
@@ -28,6 +28,8 @@ Migration `011_order_workflow.sql` stores supplier order references, carrier/tra
 Migration `014_user_api_pause.sql` adds the per-account pause used by the dashboard button. While paused, external Etsy and AliExpress calls are rejected for that account; Etsy webhooks are acknowledged and ignored. Other accounts continue normally.
 
 Migration `015_audit_shop_reference.sql` links audit entries to the affected shop. Administration records product and supplier changes, order and shipment steps, Etsy restocks, shop connections, and Etsy synchronization/webhook events.
+
+Migration `016_site_administrator.sql` grants site administration to the oldest account, which is the original owner. The site administration panel reports the Render process and Neon database status, account/shop/order totals, configured integrations, and the global audit log. The administrator can suspend or reactivate user accounts; the administrator account itself is protected.
 
 ## Etsy connection and listing sync
 

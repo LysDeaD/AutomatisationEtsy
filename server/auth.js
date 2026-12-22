@@ -58,7 +58,7 @@ export async function createFirstAccount(req, res) {
     await client.query("LOCK TABLE user_accounts IN EXCLUSIVE MODE");
     const count = await client.query("SELECT COUNT(*)::int AS count FROM user_accounts");
     if (count.rows[0].count) { await client.query("ROLLBACK"); return res.status(409).json({ error: "Le compte initial existe déjà. Connecte-toi." }); }
-    const result = await client.query("INSERT INTO user_accounts(email,display_name,password_hash) VALUES($1,$2,$3) RETURNING id", [email, name, await hashPassword(password)]);
+    const result = await client.query("INSERT INTO user_accounts(email,display_name,password_hash,is_site_admin) VALUES($1,$2,$3,TRUE) RETURNING id", [email, name, await hashPassword(password)]);
     await client.query("COMMIT"); await audit(result.rows[0].id,"Compte créé"); setSession(req, res, result.rows[0].id); return res.status(201).json({ ok: true });
   } catch (error) { await client.query("ROLLBACK"); console.error("Initial account setup failed:", error.message); return res.status(500).json({ error: "Création du compte impossible" }); }
   finally { client.release(); }
@@ -78,7 +78,23 @@ export async function registerAccount(req, res) {
   catch(error){ if(error.code==="23505")return res.status(409).json({error:"Un compte utilise déjà ce courriel."}); console.error("Account registration failed:",error.message); return res.status(503).json({error:"Création du compte impossible"}); }
 }
 export async function logout(req, res) { const session=getSession(req); if(session) await audit(session.userId,"Déconnexion"); res.clearCookie(COOKIE_NAME, { httpOnly: true, sameSite: "strict", path: "/" }); return res.json({ ok: true }); }
-export function requireAuth(req, res, next) { const session = getSession(req); if (session) { req.user = { id: session.userId }; return next(); } return res.status(401).json({ error: "Authentication required" }); }
+export async function requireAuth(req, res, next) {
+  const session = getSession(req);
+  if (!session) return res.status(401).json({ error: "Authentication required" });
+  try {
+    const result = await pool.query("SELECT is_site_admin FROM user_accounts WHERE id=$1 AND active=TRUE", [session.userId]);
+    if (!result.rowCount) return res.status(401).json({ error: "Ce compte est désactivé." });
+    req.user = { id: Number(session.userId), isSiteAdmin: result.rows[0].is_site_admin };
+    return next();
+  } catch (error) {
+    console.error("Authentication account check failed:", error.message);
+    return res.status(503).json({ error: error.code === "42703" ? "Applique la migration 016_site_administrator.sql dans Neon." : "Vérification du compte indisponible." });
+  }
+}
+export function requireSiteAdmin(req, res, next) {
+  if (req.user?.isSiteAdmin) return next();
+  return res.status(403).json({ error: "Accès réservé à l’administrateur du site." });
+}
 export async function requireApiActive(req, res, next) {
   try {
     const result = await pool.query("SELECT api_paused FROM user_accounts WHERE id=$1 AND active=TRUE", [req.user.id]);

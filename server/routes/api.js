@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { authStatus, createFirstAccount, login, logout, registerAccount, requireAuth, requireApiActive, getSession } from "../auth.js";
+import { authStatus, createFirstAccount, login, logout, registerAccount, requireAuth, requireSiteAdmin, requireApiActive, getSession } from "../auth.js";
 import { checkDatabase } from "../db/index.js";
 import { pool } from "../db/index.js";
 import catalogRouter from "./catalog.js";
@@ -8,13 +8,89 @@ import { encryptSecret, decryptSecret } from "../secrets.js";
 
 const router = Router();
 
-router.get("/auth/status", async (req, res) => { const session = getSession(req); if (session) return res.json({ authenticated: true, setupRequired: false }); return authStatus(req, res); });
+router.get("/auth/status", async (req, res) => {
+  const session = getSession(req);
+  if (session) {
+    try {
+      const result = await pool.query("SELECT is_site_admin FROM user_accounts WHERE id=$1 AND active=TRUE", [session.userId]);
+      if (result.rowCount) return res.json({ authenticated: true, setupRequired: false, isSiteAdmin: result.rows[0].is_site_admin });
+      res.clearCookie("dc_session", { httpOnly: true, sameSite: "strict", path: "/" });
+    } catch (error) {
+      console.error("Auth status account lookup failed:", error.message);
+      return res.status(503).json({ authenticated: false, setupRequired: false, error: error.code === "42703" ? "Applique la migration 016_site_administrator.sql dans Neon." : "Database unavailable" });
+    }
+  }
+  return authStatus(req, res);
+});
 router.post("/auth/setup", createFirstAccount);
 router.post("/auth/register", registerAccount);
 router.post("/auth/login", login);
 router.post("/auth/logout", logout);
 router.use("/etsy", etsyRouter);
 router.use(requireAuth);
+
+router.get("/site-admin/overview", requireSiteAdmin, async (_req, res) => {
+  try {
+    const [users, shops, orders, etsy, ali] = await Promise.all([
+      pool.query("SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE active)::int AS active, COUNT(*) FILTER (WHERE NOT active)::int AS disabled FROM user_accounts"),
+      pool.query("SELECT COUNT(*)::int AS total FROM shops"),
+      pool.query("SELECT COUNT(*)::int AS total FROM orders"),
+      pool.query("SELECT COUNT(*)::int AS total FROM etsy_connections"),
+      pool.query("SELECT COUNT(*)::int AS total FROM user_integrations WHERE provider='aliexpress'")
+    ]);
+    res.json({
+      database: { status: "connected", name: process.env.PGDATABASE || "Neon PostgreSQL" },
+      application: { status: "online", uptimeSeconds: Math.floor(process.uptime()), environment: process.env.NODE_ENV || "production" },
+      users: users.rows[0], shops: shops.rows[0].total, orders: orders.rows[0].total,
+      connectedEtsyShops: etsy.rows[0].total, configuredAliExpressAccounts: ali.rows[0].total
+    });
+  } catch (error) {
+    console.error("Site admin overview failed:", error.message);
+    res.status(503).json({ error: "État global indisponible. Vérifie que toutes les migrations sont appliquées." });
+  }
+});
+router.get("/site-admin/users", requireSiteAdmin, async (_req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT u.id,u.display_name,u.email,u.active,u.is_site_admin,u.api_paused,u.created_at,
+        (SELECT COUNT(*)::int FROM shops s WHERE s.owner_user_id=u.id) AS shops,
+        (SELECT COUNT(*)::int FROM shops s JOIN etsy_connections c ON c.shop_id=s.id WHERE s.owner_user_id=u.id) AS etsy_connected,
+        EXISTS(SELECT 1 FROM user_integrations i WHERE i.user_account_id=u.id AND i.provider='aliexpress') AS aliexpress_configured
+      FROM user_accounts u ORDER BY u.id`);
+    res.json(result.rows);
+  } catch (error) {
+    console.error("Site admin user list failed:", error.message);
+    res.status(503).json({ error: "Liste des utilisateurs indisponible." });
+  }
+});
+router.patch("/site-admin/users/:userId/active", requireSiteAdmin, async (req, res) => {
+  const { userId } = req.params;
+  const active = req.body?.active;
+  if (!/^\d+$/.test(userId) || ![true, false].includes(active)) return res.status(400).json({ error: "Compte ou état invalide." });
+  if (Number(userId) === req.user.id) return res.status(409).json({ error: "Tu ne peux pas désactiver ton propre compte administrateur." });
+  try {
+    const result = await pool.query(`UPDATE user_accounts SET active=$1,updated_at=NOW()
+      WHERE id=$2 AND is_site_admin=FALSE RETURNING id,display_name,active`, [active, userId]);
+    if (!result.rowCount) return res.status(404).json({ error: "Compte introuvable ou protégé (administrateur du site)." });
+    try { await pool.query("INSERT INTO user_audit_log(user_account_id,action) VALUES($1,$2)", [req.user.id, `Compte ${result.rows[0].display_name} ${active ? "réactivé" : "désactivé"} par l’administrateur du site`]); }
+    catch (auditError) { console.error("Site admin account audit write failed:", auditError.message); }
+    res.json(result.rows[0]);
+  } catch (error) {
+    console.error("Site admin account update failed:", error.message);
+    res.status(503).json({ error: "Modification du compte impossible." });
+  }
+});
+router.get("/site-admin/audit", requireSiteAdmin, async (_req, res) => {
+  try {
+    const result = await pool.query(`SELECT l.created_at,l.action,u.display_name AS user,s.name AS shop_name
+      FROM user_audit_log l LEFT JOIN user_accounts u ON u.id=l.user_account_id LEFT JOIN shops s ON s.id=l.shop_id
+      ORDER BY l.id DESC LIMIT 200`);
+    res.json(result.rows);
+  } catch (error) {
+    console.error("Site admin audit read failed:", error.message);
+    res.status(503).json({ error: "Journal global indisponible." });
+  }
+});
 
 router.get("/automation/api-pause", async (req, res) => {
   try {
