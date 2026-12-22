@@ -190,8 +190,8 @@ async function loadLiveProducts(){
   D.prod=result.map(p=>({id:Number(p.id),nom:p.nom,v:Number(p.v),ventes:Number(p.ventes),dem:p.dem===null?0:Number(p.dem),conc:p.conc===null?0:Number(p.conc),f:p.f||''}));
 }
 function showShopSetup(){
-  $('main').innerHTML=`<div class="card"><h2>Créer votre première boutique</h2><p class="note">Les produits seront enregistrés dans Neon et associés à cette boutique.</p><form id="shopSetupForm"><p><label>Nom de la boutique<br><input name="name" class="input-mini" maxlength="120" required placeholder="Ex. Ma boutique Etsy"></label></p><p><label>Plateforme<br><select name="platform" class="input-mini"><option value="etsy">Etsy</option><option value="manual">Autre / manuel</option></select></label></p><button class="btn primary" type="submit">Créer la boutique</button><p id="shopSetupError" class="note" role="alert"></p></form></div>`;
-  $('shopSetupForm').addEventListener('submit',async event=>{
+  $('main').innerHTML=`<div class="card"><h2>Connecter Etsy ou créer une boutique</h2><p class="note">Connecter Etsy importe pour l’instant l’identité de la boutique. L’import du catalogue vient à l’étape suivante.</p><p><button id="etsyConnectSetup" class="btn primary" type="button">Connecter Etsy</button></p><p class="note">Tu peux aussi créer une boutique manuellement ci-dessous.</p><form id="shopSetupForm"><p><label>Nom de la boutique<br><input name="name" class="input-mini" maxlength="120" required placeholder="Ex. Ma boutique Etsy"></label></p><p><label>Plateforme<br><select name="platform" class="input-mini"><option value="etsy">Etsy</option><option value="manual">Autre / manuel</option></select></label></p><button class="btn primary" type="submit">Créer la boutique</button><p id="shopSetupError" class="note" role="alert"></p></form></div>`;
+  $('etsyConnectSetup').addEventListener('click',()=>location.assign('/api/etsy/connect'));  $('shopSetupForm').addEventListener('submit',async event=>{
     event.preventDefault();
     const form=Object.fromEntries(new FormData(event.currentTarget));
     try{
@@ -224,6 +224,13 @@ async function initializeCatalog(){
   await loadLiveProducts();
   draw();
 }
+async function initializeEtsyStatus(){
+  const response=await fetch('/api/etsy/status');
+  if(!response.ok){$('etsyStatus').textContent='Etsy à configurer';return}
+  const result=await response.json();
+  $('etsyStatus').textContent=result.connected.length?`Etsy connecté : ${result.connected.map(shop=>shop.name).join(', ')}`:'Etsy non connecté';
+}
+$('etsyConnect').addEventListener('click',()=>location.assign('/api/etsy/connect'));
 (async function initializeAdminAccess(){
   const login = $('login');
   const layout = $('appLayout');
@@ -238,7 +245,7 @@ async function initializeCatalog(){
   if(authenticated){
     layout.hidden=false;
     login.hidden=true;
-    try{await initializeCatalog()}catch(error){$('main').innerHTML=`<div class="card"><h2>Chargement impossible</h2><p>${esc(error.message)}</p><button class="btn primary" onclick="location.reload()">Réessayer</button></div>`}
+    try{await initializeCatalog();await initializeEtsyStatus()}catch(error){$('main').innerHTML=`<div class="card"><h2>Chargement impossible</h2><p>${esc(error.message)}</p><button class="btn primary" onclick="location.reload()">Réessayer</button></div>`}
   }else{
     layout.hidden=true;
     login.hidden=false;
@@ -271,6 +278,10 @@ async function initializeCatalog(){
     location.reload();
   });
 })();
+
+
+
+
 
 
 

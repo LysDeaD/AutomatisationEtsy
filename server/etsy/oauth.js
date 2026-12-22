@@ -1,0 +1,152 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { pool } from "../db/index.js";
+
+const API_BASE = "https://api.etsy.com/v3";
+const AUTH_URL = "https://www.etsy.com/oauth/connect";
+const TOKEN_URL = `${API_BASE}/public/oauth/token`;
+const SCOPES = ["shops_r", "listings_r", "transactions_r"];
+
+function config() {
+  const { ETSY_KEYSTRING, ETSY_SHARED_SECRET, ETSY_REDIRECT_URI, ETSY_TOKEN_ENCRYPTION_KEY } = process.env;
+  if (!ETSY_KEYSTRING || !ETSY_SHARED_SECRET || !ETSY_REDIRECT_URI || !ETSY_TOKEN_ENCRYPTION_KEY) {
+    throw new Error("Configure ETSY_KEYSTRING, ETSY_SHARED_SECRET, ETSY_REDIRECT_URI, and ETSY_TOKEN_ENCRYPTION_KEY");
+  }
+  if (!ETSY_REDIRECT_URI.startsWith("https://")) throw new Error("ETSY_REDIRECT_URI must use HTTPS");
+  const key = Buffer.from(ETSY_TOKEN_ENCRYPTION_KEY, "base64url");
+  if (key.length !== 32) throw new Error("ETSY_TOKEN_ENCRYPTION_KEY must be 32 random bytes encoded as base64url");
+  return { keystring: ETSY_KEYSTRING, sharedSecret: ETSY_SHARED_SECRET, redirectUri: ETSY_REDIRECT_URI, encryptionKey: key };
+}
+
+function encryptToken(value, key) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return [iv, cipher.getAuthTag(), encrypted].map(part => part.toString("base64url")).join(".");
+}
+
+export function decryptToken(value) {
+  const { encryptionKey } = config();
+  const [iv, tag, body] = value.split(".").map(part => Buffer.from(part, "base64url"));
+  const decipher = createDecipheriv("aes-256-gcm", encryptionKey, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
+}
+
+async function etsyFetch(url, accessToken) {
+  const { keystring, sharedSecret } = config();
+  const response = await fetch(url, {
+    headers: {
+      "x-api-key": `${keystring}:${sharedSecret}`,
+      Authorization: `Bearer ${accessToken}`,
+      Accept: "application/json",
+    },
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`Etsy API returned ${response.status}: ${result.error || result.message || "request failed"}`);
+  return result;
+}
+
+export function buildAuthorizationUrl() {
+  const { keystring, redirectUri } = config();
+  const state = randomBytes(32).toString("base64url");
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const url = new URL(AUTH_URL);
+  url.search = new URLSearchParams({
+    response_type: "code",
+    client_id: keystring,
+    redirect_uri: redirectUri,
+    scope: SCOPES.join(" "),
+    state,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+  }).toString();
+  return { state, verifier, url: url.toString() };
+}
+
+export async function beginAuthorization() {
+  const flow = buildAuthorizationUrl();
+  await pool.query(
+    "INSERT INTO etsy_oauth_states (state, code_verifier, expires_at) VALUES ($1, $2, NOW() + INTERVAL '10 minutes')",
+    [flow.state, flow.verifier]
+  );
+  return flow.url;
+}
+
+export async function completeAuthorization(code, state) {
+  const { keystring, redirectUri, encryptionKey } = config();
+  const consumed = await pool.query(
+    "DELETE FROM etsy_oauth_states WHERE state = $1 AND expires_at > NOW() RETURNING code_verifier",
+    [state]
+  );
+  if (!consumed.rowCount) throw new Error("OAuth state is missing, expired, or already used");
+
+  const tokenResponse = await fetch(TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      client_id: keystring,
+      redirect_uri: redirectUri,
+      code,
+      code_verifier: consumed.rows[0].code_verifier,
+    }),
+  });
+  const tokens = await tokenResponse.json().catch(() => ({}));
+  if (!tokenResponse.ok || !tokens.access_token || !tokens.refresh_token) {
+    throw new Error(`Etsy token exchange failed (${tokenResponse.status})`);
+  }
+  const userId = tokens.access_token.split(".")[0];
+  if (!/^\d+$/.test(userId)) throw new Error("Etsy returned an invalid user ID");
+
+  const userShops = await etsyFetch(`${API_BASE}/application/users/${userId}/shops`, tokens.access_token);
+  const shops = Array.isArray(userShops.results) ? userShops.results : [];
+  if (!shops.length) throw new Error("No Etsy shop was returned for this account");
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (const shop of shops) {
+      const externalId = String(shop.shop_id);
+      const name = String(shop.shop_name || `Etsy shop ${externalId}`).slice(0, 120);
+      const inserted = await client.query(
+        `INSERT INTO shops (name, platform, external_shop_id)
+         VALUES ($1, 'etsy', $2)
+         ON CONFLICT (platform, external_shop_id)
+         DO UPDATE SET name = EXCLUDED.name
+         RETURNING id`,
+        [name, externalId]
+      );
+      await client.query(
+        `INSERT INTO etsy_connections
+           (shop_id, etsy_user_id, access_token_encrypted, refresh_token_encrypted, access_token_expires_at, scopes)
+         VALUES ($1, $2, $3, $4, NOW() + ($5 * INTERVAL '1 second'), $6)
+         ON CONFLICT (shop_id) DO UPDATE SET
+           etsy_user_id = EXCLUDED.etsy_user_id,
+           access_token_encrypted = EXCLUDED.access_token_encrypted,
+           refresh_token_encrypted = EXCLUDED.refresh_token_encrypted,
+           access_token_expires_at = EXCLUDED.access_token_expires_at,
+           scopes = EXCLUDED.scopes,
+           updated_at = NOW()`,
+        [inserted.rows[0].id, userId, encryptToken(tokens.access_token, encryptionKey),
+         encryptToken(tokens.refresh_token, encryptionKey), Number(tokens.expires_in) || 3600,
+         String(tokens.scope || "").split(" ").filter(Boolean)]
+      );
+    }
+    await client.query("COMMIT");
+    return shops.length;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function connectedShops() {
+  const result = await pool.query(
+    `SELECT s.id, s.name, s.external_shop_id, c.scopes, c.access_token_expires_at, c.connected_at
+     FROM etsy_connections c JOIN shops s ON s.id = c.shop_id ORDER BY s.id`
+  );
+  return result.rows;
+}

@@ -24,3 +24,10 @@ The other dashboard sections still use demonstration data. Supplier, order, and 
 ## Render environment
 
 Set `DATABASE_URL` to the Neon pooled connection string. Set `ADMIN_PASSWORD` to a unique administrator password. Set `AUTH_SECRET` to the generated random value. Keep all three out of GitHub and browser-side code.
+## Etsy OAuth setup
+
+Register this exact callback URL in the Etsy Developer Portal:
+
+`https://automatisation-etsy.onrender.com/api/etsy/callback`
+
+Then add `ETSY_KEYSTRING`, `ETSY_SHARED_SECRET`, and `ETSY_REDIRECT_URI` in Render. Generate `ETSY_TOKEN_ENCRYPTION_KEY` with Node.js using `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`. Run `server/db/migrations/002_etsy_oauth.sql` in Neon after migration 001. The Etsy connect button requests read-only shop, listing, and transaction scopes.

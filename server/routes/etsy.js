@@ -1,0 +1,43 @@
+import { Router } from "express";
+import { beginAuthorization, completeAuthorization, connectedShops } from "../etsy/oauth.js";
+import { requireAuth } from "../auth.js";
+
+const router = Router();
+
+// Etsy redirects here from another site, so this callback validates its one-time OAuth state
+// instead of relying on the admin session cookie.
+router.get("/callback", async (req, res) => {
+  if (req.query.error) return res.redirect("/?etsy=denied");
+  const code = String(req.query.code || "");
+  const state = String(req.query.state || "");
+  if (!code || !state) return res.status(400).send("Etsy authorization response is incomplete.");
+  try {
+    await completeAuthorization(code, state);
+    res.redirect("/?etsy=connected");
+  } catch (error) {
+    console.error("Etsy OAuth callback failed:", error.message);
+    res.redirect("/?etsy=failed");
+  }
+});
+
+router.get("/connect", requireAuth, async (_req, res) => {
+  try {
+    res.redirect(await beginAuthorization());
+  } catch (error) {
+    console.error("Etsy OAuth start failed:", error.message);
+    res.status(503).json({ error: "Etsy connection is not configured" });
+  }
+});
+
+router.get("/status", requireAuth, async (_req, res) => {
+  try {
+    res.json({ connected: await connectedShops() });
+  } catch (error) {
+    console.error("Etsy connection status failed:", error.message);
+    res.status(503).json({ error: "Etsy connection is not ready; apply migration 002" });
+  }
+});
+
+export default router;
+
+
