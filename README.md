@@ -13,9 +13,11 @@ Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto'
 
 ## Neon schema
 
-Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, then `005_user_accounts.sql`.
+Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, then `006_shop_ownership.sql`.
 
 Migration `005_user_accounts.sql` creates the user-account table and adds an optional owner reference to shops. Existing shops remain unassigned until the account migration step assigns them. Do not remove the legacy admin login yet; multi-user login and ownership checks are introduced in following steps.
+
+Migration `006_shop_ownership.sql` assigns all currently unowned shops to the first user account and makes ownership mandatory. Run it after creating your first account and before deploying owner checks. Etsy OAuth and shop API routes then restrict shops and syncs to the logged-in owner.
 
 ## Etsy connection and listing sync
 

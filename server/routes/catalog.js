@@ -3,14 +3,21 @@ import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
 
 const router = Router();
+router.param("shopId", async (req, res, next, shopId) => {
+  try {
+    const owned = await pool.query("SELECT 1 FROM shops WHERE id=$1 AND owner_user_id=$2", [shopId, req.user.id]);
+    if (!owned.rowCount) return res.status(404).json({ error: "Shop not found" });
+    next();
+  } catch (error) { console.error("Shop ownership check failed:", error.message); res.status(500).json({ error: "Could not verify shop access" }); }
+});
 const asPositiveId = value => /^\d+$/.test(String(value)) && Number(value) > 0;
 const asNonNegativeInt = value => Number.isInteger(Number(value)) && Number(value) >= 0;
 const asScore = value => value === null || value === "" || (asNonNegativeInt(value) && Number(value) <= 100);
 
-router.get("/shops", async (_req, res) => {
+router.get("/shops", async (req, res) => {
   try {
     const result = await pool.query(
-      "SELECT id, name, platform, external_shop_id, currency, created_at FROM shops ORDER BY id"
+      "SELECT id, name, platform, external_shop_id, currency, created_at FROM shops WHERE owner_user_id=$1 ORDER BY id", [req.user.id]
     );
     res.json(result.rows);
   } catch (error) {
@@ -28,10 +35,10 @@ router.post("/shops", async (req, res) => {
   }
   try {
     const result = await pool.query(
-      `INSERT INTO shops (name, platform, external_shop_id)
-       VALUES ($1, $2, $3)
+      `INSERT INTO shops (name, platform, external_shop_id, owner_user_id)
+       VALUES ($1, $2, $3, $4)
        RETURNING id, name, platform, external_shop_id, currency, created_at`,
-      [name, platform, externalShopId]
+      [name, platform, externalShopId, req.user.id]
     );
     res.status(201).json(result.rows[0]);
   } catch (error) {

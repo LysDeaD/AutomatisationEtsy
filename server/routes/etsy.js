@@ -20,34 +20,34 @@ router.get("/callback", async (req, res) => {
   }
 });
 
-router.get("/connect", requireAuth, async (_req, res) => {
+router.get("/connect", requireAuth, async (req, res) => {
   try {
-    res.redirect(await beginAuthorization());
+    res.redirect(await beginAuthorization(req.user.id));
   } catch (error) {
     console.error("Etsy OAuth start failed:", error.message);
     res.status(503).json({ error: "Etsy connection is not configured" });
   }
 });
 
-router.post("/sync", requireAuth, async (_req, res) => {
+router.post("/sync", requireAuth, async (req, res) => {
   try {
-    res.json({ synced: await syncAllConnectedShops() });
+    res.json({ synced: await syncAllConnectedShops(req.user.id) });
   } catch (error) {
     console.error("Etsy listing sync failed:", error.message);
     res.status(502).json({ error: "Could not synchronize Etsy listings" });
   }
 });
-router.post("/orders/sync", requireAuth, async (_req, res) => {
+router.post("/orders/sync", requireAuth, async (req, res) => {
   try {
-    res.json({ synced: await syncAllConnectedReceipts() });
+    res.json({ synced: await syncAllConnectedReceipts(req.user.id) });
   } catch (error) {
     console.error("Etsy order sync failed:", error.message);
     res.status(502).json({ error: error.message.includes("reconnected") ? error.message : "Could not synchronize Etsy orders" });
   }
 });
-router.get("/status", requireAuth, async (_req, res) => {
+router.get("/status", requireAuth, async (req, res) => {
   try {
-    res.json({ connected: await connectedShops() });
+    res.json({ connected: await connectedShops(req.user.id) });
   } catch (error) {
     console.error("Etsy connection status failed:", error.message);
     res.status(503).json({ error: "Etsy connection is not ready; apply migration 002" });

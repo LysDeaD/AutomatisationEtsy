@@ -64,11 +64,11 @@ export function buildAuthorizationUrl() {
   return { state, verifier, url: url.toString() };
 }
 
-export async function beginAuthorization() {
+export async function beginAuthorization(userAccountId) {
   const flow = buildAuthorizationUrl();
   await pool.query(
-    "INSERT INTO etsy_oauth_states (state, code_verifier, expires_at) VALUES ($1, $2, NOW() + INTERVAL '10 minutes')",
-    [flow.state, flow.verifier]
+    "INSERT INTO etsy_oauth_states (state, code_verifier, expires_at, user_account_id) VALUES ($1, $2, NOW() + INTERVAL '10 minutes', $3)",
+    [flow.state, flow.verifier, userAccountId]
   );
   return flow.url;
 }
@@ -76,10 +76,12 @@ export async function beginAuthorization() {
 export async function completeAuthorization(code, state) {
   const { keystring, redirectUri, encryptionKey } = config();
   const consumed = await pool.query(
-    "DELETE FROM etsy_oauth_states WHERE state = $1 AND expires_at > NOW() RETURNING code_verifier",
+    "DELETE FROM etsy_oauth_states WHERE state = $1 AND expires_at > NOW() RETURNING code_verifier, user_account_id",
     [state]
   );
   if (!consumed.rowCount) throw new Error("OAuth state is missing, expired, or already used");
+  const ownerId = consumed.rows[0].user_account_id;
+  if (!ownerId) throw new Error("OAuth state has no account owner; apply migration 006");
 
   const tokenResponse = await fetch(TOKEN_URL, {
     method: "POST",
@@ -117,13 +119,15 @@ export async function completeAuthorization(code, state) {
       const externalId = String(shop.shop_id);
       const name = String(shop.shop_name || `Etsy shop ${externalId}`).slice(0, 120);
       const inserted = await client.query(
-        `INSERT INTO shops (name, platform, external_shop_id)
-         VALUES ($1, 'etsy', $2)
+        `INSERT INTO shops (name, platform, external_shop_id, owner_user_id)
+         VALUES ($1, 'etsy', $2, $3)
          ON CONFLICT (platform, external_shop_id)
          DO UPDATE SET name = EXCLUDED.name
+         WHERE shops.owner_user_id = EXCLUDED.owner_user_id
          RETURNING id`,
-        [name, externalId]
+        [name, externalId, ownerId]
       );
+      if (!inserted.rowCount) throw new Error("This Etsy shop belongs to another account");
       await client.query(
         `INSERT INTO etsy_connections
            (shop_id, etsy_user_id, access_token_encrypted, refresh_token_encrypted, access_token_expires_at, scopes)
@@ -292,26 +296,26 @@ export async function syncShopReceipts(shopId) {
   }
 }
 
-export async function syncAllConnectedReceipts() {
-  const result = await pool.query("SELECT shop_id FROM etsy_connections ORDER BY shop_id");
+export async function syncAllConnectedReceipts(ownerId) {
+  const result = await pool.query("SELECT c.shop_id FROM etsy_connections c JOIN shops s ON s.id=c.shop_id WHERE s.owner_user_id=$1 ORDER BY c.shop_id", [ownerId]);
   const synced = [];
   for (const row of result.rows) {
     synced.push({ shopId: Number(row.shop_id), orders: await syncShopReceipts(row.shop_id) });
   }
   return synced;
 }
-export async function syncAllConnectedShops() {
-  const result = await pool.query("SELECT shop_id FROM etsy_connections ORDER BY shop_id");
+export async function syncAllConnectedShops(ownerId) {
+  const result = await pool.query("SELECT c.shop_id FROM etsy_connections c JOIN shops s ON s.id=c.shop_id WHERE s.owner_user_id=$1 ORDER BY c.shop_id", [ownerId]);
   const synced = [];
   for (const row of result.rows) {
     synced.push({ shopId: Number(row.shop_id), listings: await syncActiveListings(row.shop_id) });
   }
   return synced;
 }
-export async function connectedShops() {
+export async function connectedShops(ownerId) {
   const result = await pool.query(
     `SELECT s.id, s.name, s.external_shop_id, c.scopes, c.access_token_expires_at, c.connected_at
-     FROM etsy_connections c JOIN shops s ON s.id = c.shop_id ORDER BY s.id`
+     FROM etsy_connections c JOIN shops s ON s.id = c.shop_id WHERE s.owner_user_id=$1 ORDER BY s.id`, [ownerId]
   );
   return result.rows;
 }
