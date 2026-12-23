@@ -3,7 +3,7 @@ import Busboy from "busboy";
 import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
 import { decryptSecret } from "../secrets.js";
-import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingDetails, getEtsyShopFinances, getEtsyListingOptions, getEtsyVariationProperties, createEtsyDraftListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
+import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingDetails, getEtsyShopFinances, getEtsyListingOptions, getEtsyVariationProperties, createEtsyDraftListing, updateEtsyListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
 import { requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
 
@@ -160,6 +160,39 @@ router.post("/shops/:shopId/etsy-listings", requireApiActive, async (req, res) =
   } catch (error) {
     console.error("Etsy draft listing creation failed:", error.message);
     res.status(502).json({ error: error.message || "Etsy n’a pas pu créer le brouillon." });
+  }
+});
+
+router.put("/shops/:shopId/products/:productId/etsy-listing", requireApiActive, async (req, res) => {
+  if (!asPositiveId(req.params.productId)) return res.status(400).json({ error: "Identifiant de produit invalide." });
+  const found = await pool.query("SELECT name,etsy_listing_id FROM products WHERE id=$1 AND shop_id=$2", [req.params.productId, req.params.shopId]);
+  if (!found.rowCount || found.rows[0].etsy_listing_id == null) return res.status(404).json({ error: "Ce produit n’est pas lié à une annonce Etsy." });
+  const title = String(req.body?.title || "").trim();
+  const description = String(req.body?.description || "").trim();
+  const price = Number(req.body?.price), quantity = Number(req.body?.quantity);
+  const taxonomyId = String(req.body?.taxonomyId || ""), shippingProfileId = String(req.body?.shippingProfileId || ""), readinessStateId = String(req.body?.readinessStateId || "");
+  const sectionId = String(req.body?.sectionId || ""), returnPolicyId = String(req.body?.returnPolicyId || "");
+  const whoMade = String(req.body?.whoMade || ""), whenMade = String(req.body?.whenMade || "");
+  const tags = Array.isArray(req.body?.tags) ? [...new Set(req.body.tags.map(tag => String(tag).trim()).filter(Boolean))] : [];
+  const inventoryProducts = Array.isArray(req.body?.inventoryProducts) ? req.body.inventoryProducts : null;
+  const validWhenMade = new Set(["made_to_order","2020_2026","2010_2019","2007_2009","before_2007","2000_2006","1990s","1980s","1970s","1960s","1950s","1940s","1930s","1920s","1910s","1900s","1800s","1700s","before_1700"]);
+  if (!title || title.length > 140 || !description || description.length > 5000 || !Number.isFinite(price) || price <= 0 || !Number.isInteger(quantity) || quantity < 0 || !/^\d+$/.test(taxonomyId) || !/^\d+$/.test(shippingProfileId) || !/^\d+$/.test(readinessStateId) || (sectionId && !/^\d+$/.test(sectionId)) || (returnPolicyId && !/^\d+$/.test(returnPolicyId)) || !["i_did","someone_else","collective"].includes(whoMade) || !validWhenMade.has(whenMade) || tags.length > 13 || tags.some(tag => tag.length > 20) || (inventoryProducts && (!inventoryProducts.length || inventoryProducts.length > 400))) {
+    return res.status(400).json({ error: "Vérifie les champs de l’annonce, les profils Etsy et les tags (13 maximum, 20 caractères chacun)." });
+  }
+  if (inventoryProducts?.some(product => !Array.isArray(product.property_values) || !Array.isArray(product.offerings) || !product.offerings.length || product.offerings.some(offer => !Number.isFinite(Number(offer.price)) || Number(offer.price) <= 0 || !Number.isInteger(Number(offer.quantity)) || Number(offer.quantity) < 0))) {
+    return res.status(400).json({ error: "Vérifie les prix et les stocks de chaque variante." });
+  }
+  try {
+    const result = await updateEtsyListing(req.params.shopId, String(found.rows[0].etsy_listing_id), {
+      title, description, price, quantity, taxonomyId, shippingProfileId, readinessStateId, sectionId, returnPolicyId,
+      whoMade, whenMade, isSupply: req.body?.isSupply === true, shouldAutoRenew: req.body?.shouldAutoRenew !== false,
+      tags, inventoryProducts, inventory: req.body?.inventory || {},
+    });
+    await logUserAction(req.user.id, `Annonce Etsy modifiée : « ${title} » (annonce #${found.rows[0].etsy_listing_id}).`, req.params.shopId);
+    res.json({ ...result, name: title });
+  } catch (error) {
+    console.error("Etsy listing update failed:", error.message);
+    res.status(502).json({ error: error.message || "Etsy n’a pas pu modifier cette annonce." });
   }
 });
 
