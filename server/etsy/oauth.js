@@ -795,10 +795,7 @@ export async function getEtsyShopFinances(shopId, minCreated, maxCreated) {
     }
     return { results, count, truncated: count !== null && results.length < count };
   };
-  const [ledger, payments] = await Promise.all([
-    readPages(`/application/shops/${etsyShopId}/payment-account/ledger-entries`),
-    readPages(`/application/shops/${etsyShopId}/payments`),
-  ]);
+  const ledger = await readPages(`/application/shops/${etsyShopId}/payment-account/ledger-entries`);
   const allEntryIds = [...new Set([...ledger.results].sort((a, b) => Number(b.sequence_number || 0) - Number(a.sequence_number || 0)).map(entry => entry.entry_id).filter(id => id !== null && id !== undefined))];
   const entryIds = allEntryIds.slice(0, 500);
   const relatedPayments = [];
@@ -808,6 +805,15 @@ export async function getEtsyShopFinances(shopId, minCreated, maxCreated) {
     const page = await etsyFetch(url.toString(), token);
     relatedPayments.push(...(Array.isArray(page.results) ? page.results : []));
   }
+  const paymentIds = [...new Set(relatedPayments.map(payment => payment.payment_id).filter(id => id !== null && id !== undefined))];
+  const paymentResults = [];
+  for (let index = 0; index < paymentIds.length; index += 100) {
+    const url = new URL(`${API_BASE}/application/shops/${etsyShopId}/payments`);
+    url.searchParams.set("payment_ids", paymentIds.slice(index, index + 100).join(","));
+    const page = await etsyFetch(url.toString(), token);
+    paymentResults.push(...(Array.isArray(page.results) ? page.results : []));
+  }
+  const payments = { results: paymentResults, count: paymentResults.length, truncated: false };
   return { ledger, payments, relatedPayments, relatedTruncated: allEntryIds.length > entryIds.length, minCreated, maxCreated };
 }
 
