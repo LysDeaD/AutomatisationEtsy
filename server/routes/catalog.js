@@ -741,7 +741,7 @@ router.get("/shops/:shopId/orders", async (req, res) => {
        FROM orders o LEFT JOIN order_progress_steps s ON s.id=o.progress_step_id AND s.shop_id=o.shop_id
        LEFT JOIN etsy_order_lines l ON l.order_id=o.id
        LEFT JOIN products p ON p.shop_id=o.shop_id AND p.etsy_listing_id=l.listing_id
-       WHERE o.shop_id=$1 GROUP BY o.id ORDER BY o.created_at DESC,o.id DESC`, [req.params.shopId]
+       WHERE o.shop_id=$1 GROUP BY o.id,s.id ORDER BY o.created_at DESC,o.id DESC`, [req.params.shopId]
     )).rows);
   } catch (error) {
     console.error("List orders failed:", error.message);
