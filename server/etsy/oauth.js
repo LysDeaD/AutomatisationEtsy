@@ -649,15 +649,14 @@ export async function processEtsyWebhook(payload) {
     const status = ({"order.paid":"received", "order.shipped":"shipped", "order.delivered":"delivered", "order.canceled":"cancelled"})[eventType];
     const previous = await pool.query("SELECT status FROM orders WHERE shop_id=$1 AND external_order_id=$2", [shopId, receiptMatch[1]]);
     const updatedOrder = await pool.query(
-      `INSERT INTO orders(shop_id,external_order_id,status,sale_amount) VALUES($1,$2,$3,0)
+      `INSERT INTO orders(shop_id,external_order_id,status,sale_amount,progress_bucket) VALUES($1,$2,$3,0,CASE WHEN $3='cancelled' THEN 'problems' ELSE 'new' END)
        ON CONFLICT(shop_id,external_order_id) DO UPDATE SET
          status=CASE WHEN orders.status='cancelled' OR (orders.status='delivered' AND EXCLUDED.status IN ('received','shipped'))
            OR (orders.status='shipped' AND EXCLUDED.status='received') THEN orders.status ELSE EXCLUDED.status END,
+         progress_bucket=CASE WHEN EXCLUDED.status='cancelled' THEN 'problems' ELSE orders.progress_bucket END,
+         progress_step_id=CASE WHEN EXCLUDED.status='cancelled' THEN NULL ELSE orders.progress_step_id END,
          updated_at=NOW() RETURNING status`, [shopId, receiptMatch[1], status]
     );
-    await pool.query(`UPDATE orders o SET progress_step_id=(SELECT s.id FROM order_progress_steps s WHERE s.shop_id=o.shop_id ORDER BY s.position,s.id LIMIT 1)
-      WHERE o.shop_id=$1 AND o.external_order_id=$2 AND o.progress_step_id IS NULL AND o.manually_completed_at IS NULL
-        AND COALESCE(o.tracking_code,'')='' AND o.status<>'cancelled'`, [shopId, receiptMatch[1]]);
     const orderAction = ({"order.paid":"paiement reçu", "order.shipped":"expédiée", "order.delivered":"livrée", "order.canceled":"annulée"})[eventType];
     await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : commande #${receiptMatch[1]} ${orderAction}.`, shopId);
     if (!previous.rowCount || previous.rows[0].status !== updatedOrder.rows[0].status) {
@@ -933,20 +932,21 @@ export async function syncShopReceipts(shopId) {
         ? new Date(timestamp * 1000).toISOString()
         : null;
       const savedOrder = await client.query(
-        `INSERT INTO orders (shop_id, external_order_id, customer_label, status, sale_amount, purchase_date)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO orders (shop_id, external_order_id, customer_label, status, sale_amount, purchase_date, progress_bucket)
+         VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $4='cancelled' THEN 'problems' ELSE 'new' END)
          ON CONFLICT (shop_id, external_order_id)
          DO UPDATE SET customer_label = EXCLUDED.customer_label,
            purchase_date = COALESCE(EXCLUDED.purchase_date, orders.purchase_date),
-           status = CASE WHEN EXCLUDED.status = 'cancelled' THEN 'cancelled'
+         status = CASE WHEN EXCLUDED.status = 'cancelled' THEN 'cancelled'
                          WHEN orders.status = 'supplier_paid' AND EXCLUDED.status = 'received' THEN orders.status
                          ELSE EXCLUDED.status END,
+           progress_bucket = CASE WHEN EXCLUDED.status = 'cancelled' THEN 'problems'
+                                  WHEN orders.status = 'cancelled' THEN 'new' ELSE orders.progress_bucket END,
+           progress_step_id = CASE WHEN EXCLUDED.status = 'cancelled' OR orders.status = 'cancelled' THEN NULL ELSE orders.progress_step_id END,
            sale_amount = EXCLUDED.sale_amount, updated_at = NOW()
          RETURNING id`,
         [shopId, String(receiptId), customer, status, total, purchaseDate]
       );
-      await client.query(`UPDATE orders o SET progress_step_id=(SELECT s.id FROM order_progress_steps s WHERE s.shop_id=o.shop_id ORDER BY s.position,s.id LIMIT 1)
-        WHERE o.id=$1 AND o.progress_step_id IS NULL AND o.manually_completed_at IS NULL AND COALESCE(o.tracking_code,'')='' AND o.status<>'cancelled'`, [savedOrder.rows[0].id]);
       for (const transaction of Array.isArray(receipt.transactions) ? receipt.transactions : []) {
         if (transaction.transaction_id == null || transaction.listing_id == null) continue;
         await client.query(
