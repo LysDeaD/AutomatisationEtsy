@@ -309,8 +309,17 @@ export async function getEtsyShopSettings(shopId) {
      WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
   );
   if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
-  const token = await validAccessToken(shopId);
-  const shop = await etsyFetch(`${API_BASE}/application/shops/${connection.rows[0].external_shop_id}`, token);
+  const token = await validAccessToken(shopId), shopIdEtsy = connection.rows[0].external_shop_id;
+  const shop = await etsyFetch(`${API_BASE}/application/shops/${shopIdEtsy}`, token);
+  const [sectionsResult, readinessResult, shippingResult] = await Promise.allSettled([
+    etsyFetch(`${API_BASE}/application/shops/${shopIdEtsy}/sections`, token),
+    etsyFetch(`${API_BASE}/application/shops/${shopIdEtsy}/readiness-state-definitions?limit=100`, token),
+    etsyFetch(`${API_BASE}/application/shops/${shopIdEtsy}/shipping-profiles?limit=100`, token),
+  ]);
+  const shippingProfiles = shippingResult.status === "fulfilled" ? await Promise.all((shippingResult.value.results || []).map(async profile => {
+    const destinations = await etsyFetch(`${API_BASE}/application/shops/${shopIdEtsy}/shipping-profiles/${profile.shipping_profile_id}/destinations`, token).catch(() => ({ results: [] }));
+    return { ...profile, destinations: destinations.results || [] };
+  })) : [];
   return {
     title: shop.title || "",
     announcement: shop.announcement || "",
@@ -318,6 +327,27 @@ export async function getEtsyShopSettings(shopId) {
     digitalSaleMessage: shop.digital_sale_message || "",
     canEdit: connection.rows[0].scopes.includes("shops_w"),
     shopName: shop.shop_name || shop.name || "",
+    url: shop.url || "",
+    currency: shop.currency_code || "",
+    country: shop.shipping_from_country_iso || shop.shop_location_country_iso || "",
+    languages: shop.languages || [],
+    activeListings: Number(shop.listing_active_count) || 0,
+    digitalListings: Number(shop.digital_listing_count) || 0,
+    soldCount: Number(shop.transaction_sold_count) || 0,
+    reviewCount: Number(shop.review_count) || 0,
+    reviewAverage: Number(shop.review_average) || 0,
+    favorites: Number(shop.num_favorers) || 0,
+    isVacation: Boolean(shop.is_vacation),
+    bannerUrl: shop.image_url_760x100 || "",
+    iconUrl: shop.icon_url_fullxfull || "",
+    policies: {
+      welcome: shop.policy_welcome || "", payment: shop.policy_payment || "", shipping: shop.policy_shipping || "",
+      refunds: shop.policy_refunds || "", additional: shop.policy_additional || "", privacy: shop.policy_privacy || "",
+      sellerInfo: shop.policy_seller_info || "",
+    },
+    sections: sectionsResult.status === "fulfilled" ? (sectionsResult.value.results || []) : [],
+    readinessProfiles: readinessResult.status === "fulfilled" ? (readinessResult.value.results || []) : [],
+    shippingProfiles,
   };
 }
 
@@ -334,6 +364,13 @@ export async function updateEtsyShopSettings(shopId, input) {
     announcement: input.announcement,
     sale_message: input.saleMessage,
     digital_sale_message: input.digitalSaleMessage,
+    policy_welcome: input.policyWelcome || "",
+    policy_payment: input.policyPayment || "",
+    policy_shipping: input.policyShipping || "",
+    policy_refunds: input.policyRefunds || "",
+    policy_additional: input.policyAdditional || "",
+    policy_privacy: input.policyPrivacy || "",
+    policy_seller_info: input.policySellerInfo || "",
   });
   const shop = await etsyFetch(`${API_BASE}/application/shops/${connection.rows[0].external_shop_id}`, token, { method: "PUT", body });
   return {
@@ -344,6 +381,64 @@ export async function updateEtsyShopSettings(shopId, input) {
     canEdit: true,
     shopName: shop.shop_name || shop.name || "",
   };
+}
+
+async function shopWriteContext(shopId, scope = "shops_w") {
+  const result = await pool.query(
+    `SELECT s.external_shop_id,c.scopes FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!result.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  if (!result.rows[0].scopes.includes(scope)) throw new Error(`Reconnecte Etsy pour accorder le droit ${scope}.`);
+  return { etsyShopId: result.rows[0].external_shop_id, token: await validAccessToken(shopId) };
+}
+
+export async function saveEtsyShopSection(shopId, sectionId, title) {
+  const { etsyShopId, token } = await shopWriteContext(shopId);
+  const url = `${API_BASE}/application/shops/${etsyShopId}/sections${sectionId ? `/${sectionId}` : ""}`;
+  return etsyFetch(url, token, { method: sectionId ? "PUT" : "POST", body: new URLSearchParams({ title }) });
+}
+export async function deleteEtsyShopSection(shopId, sectionId) {
+  const { etsyShopId, token } = await shopWriteContext(shopId);
+  return etsyFetch(`${API_BASE}/application/shops/${etsyShopId}/sections/${sectionId}`, token, { method: "DELETE" });
+}
+export async function saveEtsyReadinessProfile(shopId, profileId, input) {
+  const { etsyShopId, token } = await shopWriteContext(shopId);
+  const body = new URLSearchParams({ readiness_state: input.readinessState, min_processing_time: String(input.minProcessingTime), max_processing_time: String(input.maxProcessingTime), processing_time_unit: input.processingTimeUnit });
+  const url = `${API_BASE}/application/shops/${etsyShopId}/readiness-state-definitions${profileId ? `/${profileId}` : ""}`;
+  return etsyFetch(url, token, { method: profileId ? "PUT" : "POST", body });
+}
+export async function deleteEtsyReadinessProfile(shopId, profileId) {
+  const { etsyShopId, token } = await shopWriteContext(shopId);
+  return etsyFetch(`${API_BASE}/application/shops/${etsyShopId}/readiness-state-definitions/${profileId}`, token, { method: "DELETE" });
+}
+export async function saveEtsyShippingProfile(shopId, profileId, input) {
+  const { etsyShopId, token } = await shopWriteContext(shopId);
+  const profileUrl = `${API_BASE}/application/shops/${etsyShopId}/shipping-profiles${profileId ? `/${profileId}` : ""}`;
+  let profile;
+  if (profileId) {
+    profile = await etsyFetch(profileUrl, token, { method: "PUT", body: new URLSearchParams({ title: input.title, origin_country_iso: input.originCountry }) });
+    if (input.destinationId) {
+      await etsyFetch(`${profileUrl}/destinations/${input.destinationId}`, token, { method: "PUT", body: new URLSearchParams({ primary_cost: String(input.primaryCost), secondary_cost: String(input.secondaryCost) }) });
+    }
+  } else {
+    const body = new URLSearchParams({ title: input.title, origin_country_iso: input.originCountry, primary_cost: String(input.primaryCost), secondary_cost: String(input.secondaryCost), ...(input.destinationCountry ? { destination_country_iso: input.destinationCountry } : { destination_region: input.destinationRegion || "eu" }) });
+    profile = await etsyFetch(profileUrl, token, { method: "POST", body });
+  }
+  return profile || {};
+}
+export async function deleteEtsyShippingProfile(shopId, profileId) {
+  const { etsyShopId, token } = await shopWriteContext(shopId);
+  return etsyFetch(`${API_BASE}/application/shops/${etsyShopId}/shipping-profiles/${profileId}`, token, { method: "DELETE" });
+}
+export async function createEtsyShippingDestination(shopId, profileId, input) {
+  const { etsyShopId, token } = await shopWriteContext(shopId);
+  const body = new URLSearchParams({ primary_cost: String(input.primaryCost), secondary_cost: String(input.secondaryCost), ...(input.destinationCountry ? { destination_country_iso: input.destinationCountry } : { destination_region: input.destinationRegion || "eu" }) });
+  return etsyFetch(`${API_BASE}/application/shops/${etsyShopId}/shipping-profiles/${profileId}/destinations`, token, { method: "POST", body });
+}
+export async function deleteEtsyShippingDestination(shopId, profileId, destinationId) {
+  const { etsyShopId, token } = await shopWriteContext(shopId);
+  return etsyFetch(`${API_BASE}/application/shops/${etsyShopId}/shipping-profiles/${profileId}/destinations/${destinationId}`, token, { method: "DELETE" });
 }
 
 export async function getEtsyVariationProperties(shopId, taxonomyId) {

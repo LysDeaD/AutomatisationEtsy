@@ -3,7 +3,7 @@ import Busboy from "busboy";
 import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
 import { decryptSecret } from "../secrets.js";
-import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingDetails, getEtsyShopFinances, getEtsyListingOptions, getEtsyVariationProperties, getEtsyShopSettings, updateEtsyShopSettings, createEtsyDraftListing, updateEtsyListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
+import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingDetails, getEtsyShopFinances, getEtsyListingOptions, getEtsyVariationProperties, getEtsyShopSettings, updateEtsyShopSettings, saveEtsyShopSection, deleteEtsyShopSection, saveEtsyReadinessProfile, deleteEtsyReadinessProfile, saveEtsyShippingProfile, deleteEtsyShippingProfile, createEtsyShippingDestination, deleteEtsyShippingDestination, createEtsyDraftListing, updateEtsyListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
 import { requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
 
@@ -118,18 +118,70 @@ router.put("/shops/:shopId/etsy-settings", requireApiActive, async (req, res) =>
   const announcement = String(req.body?.announcement ?? "");
   const saleMessage = String(req.body?.saleMessage ?? "");
   const digitalSaleMessage = String(req.body?.digitalSaleMessage ?? "");
-  if (title.length > 55 || announcement.length > 5000 || saleMessage.length > 5000 || digitalSaleMessage.length > 5000) {
+  const policyWelcome = String(req.body?.policyWelcome ?? ""), policyPayment = String(req.body?.policyPayment ?? ""), policyShipping = String(req.body?.policyShipping ?? ""), policyRefunds = String(req.body?.policyRefunds ?? ""), policyAdditional = String(req.body?.policyAdditional ?? ""), policyPrivacy = String(req.body?.policyPrivacy ?? ""), policySellerInfo = String(req.body?.policySellerInfo ?? "");
+  if (title.length > 55 || [announcement,saleMessage,digitalSaleMessage,policyWelcome,policyPayment,policyShipping,policyRefunds,policyAdditional,policyPrivacy,policySellerInfo].some(value => value.length > 5000)) {
     return res.status(400).json({ error: "Le titre de boutique est limité à 55 caractères et chaque message à 5 000 caractères." });
   }
   try {
-    const settings = await updateEtsyShopSettings(req.params.shopId, { title, announcement, saleMessage, digitalSaleMessage });
-    await logUserAction(req.user.id, "Informations et messages de la boutique Etsy modifiés.", req.params.shopId);
+    await updateEtsyShopSettings(req.params.shopId, { title, announcement, saleMessage, digitalSaleMessage, policyWelcome, policyPayment, policyShipping, policyRefunds, policyAdditional, policyPrivacy, policySellerInfo });
+    const settings = await getEtsyShopSettings(req.params.shopId);
+    await logUserAction(req.user.id, "Présentation, messages ou politiques de la boutique Etsy modifiés.", req.params.shopId);
     res.json(settings);
   } catch (error) {
     console.error("Etsy shop settings update failed:", error.message);
     const status = error.message.includes("shops_w") ? 403 : 502;
     res.status(status).json({ error: error.message || "Etsy n’a pas pu modifier la boutique." });
   }
+});
+
+router.post("/shops/:shopId/etsy-settings/sections", requireApiActive, async (req, res) => {
+  const title=String(req.body?.title||"").trim(); if(!title||title.length>24)return res.status(400).json({error:"Le nom de section doit contenir de 1 à 24 caractères."});
+  try{const result=await saveEtsyShopSection(req.params.shopId,null,title);await logUserAction(req.user.id,`Section Etsy créée : « ${title} ».`,req.params.shopId);res.status(201).json(result)}catch(error){res.status(502).json({error:error.message||"Création de section impossible."})}
+});
+router.put("/shops/:shopId/etsy-settings/sections/:sectionId", requireApiActive, async (req, res) => {
+  const title=String(req.body?.title||"").trim(); if(!asPositiveId(req.params.sectionId)||!title||title.length>24)return res.status(400).json({error:"Vérifie le nom et l’identifiant de la section."});
+  try{const result=await saveEtsyShopSection(req.params.shopId,req.params.sectionId,title);await logUserAction(req.user.id,`Section Etsy renommée : « ${title} ».`,req.params.shopId);res.json(result)}catch(error){res.status(502).json({error:error.message||"Renommage de section impossible."})}
+});
+router.delete("/shops/:shopId/etsy-settings/sections/:sectionId", requireApiActive, async (req, res) => {
+  if(!asPositiveId(req.params.sectionId))return res.status(400).json({error:"Identifiant de section invalide."});
+  try{await deleteEtsyShopSection(req.params.shopId,req.params.sectionId);await logUserAction(req.user.id,`Section Etsy supprimée (ID ${req.params.sectionId}).`,req.params.shopId);res.json({ok:true})}catch(error){res.status(502).json({error:error.message||"Suppression de section impossible."})}
+});
+router.post("/shops/:shopId/etsy-settings/readiness-profiles", requireApiActive, async (req, res) => {
+  const state=String(req.body?.readinessState||""),min=Number(req.body?.minProcessingTime),max=Number(req.body?.maxProcessingTime),unit=String(req.body?.processingTimeUnit||"days");
+  if(!["ready_to_ship","made_to_order"].includes(state)||!Number.isInteger(min)||!Number.isInteger(max)||min<1||max<min||max>365||!["days","weeks"].includes(unit))return res.status(400).json({error:"Vérifie l’état et le délai du profil (1 à 365 jours/semaines)."});
+  try{const result=await saveEtsyReadinessProfile(req.params.shopId,null,{readinessState:state,minProcessingTime:min,maxProcessingTime:max,processingTimeUnit:unit});await logUserAction(req.user.id,"Profil de préparation Etsy créé.",req.params.shopId);res.status(201).json(result)}catch(error){res.status(502).json({error:error.message||"Création du profil de préparation impossible."})}
+});
+router.put("/shops/:shopId/etsy-settings/readiness-profiles/:profileId", requireApiActive, async (req, res) => {
+  const state=String(req.body?.readinessState||""),min=Number(req.body?.minProcessingTime),max=Number(req.body?.maxProcessingTime),unit=String(req.body?.processingTimeUnit||"days");
+  if(!asPositiveId(req.params.profileId)||!["ready_to_ship","made_to_order"].includes(state)||!Number.isInteger(min)||!Number.isInteger(max)||min<1||max<min||max>365||!["days","weeks"].includes(unit))return res.status(400).json({error:"Vérifie l’état et le délai du profil."});
+  try{const result=await saveEtsyReadinessProfile(req.params.shopId,req.params.profileId,{readinessState:state,minProcessingTime:min,maxProcessingTime:max,processingTimeUnit:unit});await logUserAction(req.user.id,`Profil de préparation Etsy modifié (ID ${req.params.profileId}).`,req.params.shopId);res.json(result)}catch(error){res.status(502).json({error:error.message||"Modification du profil impossible."})}
+});
+router.delete("/shops/:shopId/etsy-settings/readiness-profiles/:profileId", requireApiActive, async (req, res) => {
+  if(!asPositiveId(req.params.profileId))return res.status(400).json({error:"Identifiant de profil invalide."});
+  try{await deleteEtsyReadinessProfile(req.params.shopId,req.params.profileId);await logUserAction(req.user.id,`Profil de préparation Etsy supprimé (ID ${req.params.profileId}).`,req.params.shopId);res.json({ok:true})}catch(error){res.status(502).json({error:error.message||"Suppression du profil impossible."})}
+});
+router.post("/shops/:shopId/etsy-settings/shipping-profiles", requireApiActive, async (req, res) => {
+  const title=String(req.body?.title||"").trim(),originCountry=String(req.body?.originCountry||"").trim().toUpperCase(),destinationCountry=String(req.body?.destinationCountry||"").trim().toUpperCase(),destinationRegion=String(req.body?.destinationRegion||"eu"),primaryCost=Number(req.body?.primaryCost),secondaryCost=Number(req.body?.secondaryCost);
+  if(!title||title.length>100||!/^[A-Z]{2}$/.test(originCountry)||(destinationCountry&&!/^[A-Z]{2}$/.test(destinationCountry))||!Number.isFinite(primaryCost)||primaryCost<0||!Number.isFinite(secondaryCost)||secondaryCost<0||(!destinationCountry&&!['eu','non_eu','none'].includes(destinationRegion)))return res.status(400).json({error:"Vérifie le nom, les pays et les coûts du profil."});
+  try{const result=await saveEtsyShippingProfile(req.params.shopId,null,{title,originCountry,destinationCountry,destinationRegion,primaryCost,secondaryCost});await logUserAction(req.user.id,`Profil d’expédition Etsy créé : « ${title} ».`,req.params.shopId);res.status(201).json(result)}catch(error){res.status(502).json({error:error.message||"Création du profil d’expédition impossible."})}
+});
+router.put("/shops/:shopId/etsy-settings/shipping-profiles/:profileId", requireApiActive, async (req, res) => {
+  const title=String(req.body?.title||"").trim(),originCountry=String(req.body?.originCountry||"").trim().toUpperCase(),destinationId=String(req.body?.destinationId||""),primaryCost=Number(req.body?.primaryCost),secondaryCost=Number(req.body?.secondaryCost);
+  if(!asPositiveId(req.params.profileId)||!title||title.length>100||!/^[A-Z]{2}$/.test(originCountry)||(destinationId&&!asPositiveId(destinationId))||(destinationId&&(!Number.isFinite(primaryCost)||primaryCost<0||!Number.isFinite(secondaryCost)||secondaryCost<0)))return res.status(400).json({error:"Vérifie le profil d’expédition et ses coûts."});
+  try{const result=await saveEtsyShippingProfile(req.params.shopId,req.params.profileId,{title,originCountry,destinationId,primaryCost,secondaryCost});await logUserAction(req.user.id,destinationId?`Frais d’expédition Etsy modifiés pour le profil « ${title} » (destination ${destinationId}).`:`Profil d’expédition Etsy modifié : « ${title} ».`,req.params.shopId);res.json(result)}catch(error){res.status(502).json({error:error.message||"Modification du profil d’expédition impossible."})}
+});
+router.post("/shops/:shopId/etsy-settings/shipping-profiles/:profileId/destinations", requireApiActive, async (req, res) => {
+  const destinationCountry=String(req.body?.destinationCountry||"").trim().toUpperCase(),destinationRegion=String(req.body?.destinationRegion||"eu"),primaryCost=Number(req.body?.primaryCost),secondaryCost=Number(req.body?.secondaryCost);
+  if(!asPositiveId(req.params.profileId)||(destinationCountry&&!/^[A-Z]{2}$/.test(destinationCountry))||!Number.isFinite(primaryCost)||primaryCost<0||!Number.isFinite(secondaryCost)||secondaryCost<0||(!destinationCountry&&!['eu','non_eu','none'].includes(destinationRegion)))return res.status(400).json({error:"Vérifie la destination et les coûts."});
+  try{const result=await createEtsyShippingDestination(req.params.shopId,req.params.profileId,{destinationCountry,destinationRegion,primaryCost,secondaryCost});await logUserAction(req.user.id,`Destination ajoutée au profil d’expédition Etsy ${req.params.profileId}.`,req.params.shopId);res.status(201).json(result)}catch(error){res.status(502).json({error:error.message||"Ajout de destination impossible."})}
+});
+router.delete("/shops/:shopId/etsy-settings/shipping-profiles/:profileId/destinations/:destinationId", requireApiActive, async (req, res) => {
+  if(!asPositiveId(req.params.profileId)||!asPositiveId(req.params.destinationId))return res.status(400).json({error:"Identifiant de destination invalide."});
+  try{await deleteEtsyShippingDestination(req.params.shopId,req.params.profileId,req.params.destinationId);await logUserAction(req.user.id,`Destination ${req.params.destinationId} retirée du profil d’expédition Etsy ${req.params.profileId}.`,req.params.shopId);res.json({ok:true})}catch(error){res.status(502).json({error:error.message||"Suppression de destination impossible."})}
+});
+router.delete("/shops/:shopId/etsy-settings/shipping-profiles/:profileId", requireApiActive, async (req, res) => {
+  if(!asPositiveId(req.params.profileId))return res.status(400).json({error:"Identifiant de profil invalide."});
+  try{await deleteEtsyShippingProfile(req.params.shopId,req.params.profileId);await logUserAction(req.user.id,`Profil d’expédition Etsy supprimé (ID ${req.params.profileId}).`,req.params.shopId);res.json({ok:true})}catch(error){res.status(502).json({error:error.message||"Suppression du profil impossible."})}
 });
 
 router.get("/shops/:shopId/etsy-taxonomy/:taxonomyId/variation-properties", requireApiActive, async (req, res) => {
