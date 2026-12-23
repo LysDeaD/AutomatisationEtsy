@@ -13,7 +13,7 @@ Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto'
 
 ## Neon schema
 
-Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, `007_user_integrations.sql`, `008_supplier_market_data.sql`, `009_etsy_sales_by_listing.sql`, `010_etsy_views_audit.sql`, `011_order_workflow.sql`, `012_etsy_webhook_inventory.sql`, `013_etsy_listing_images.sql`, `014_user_api_pause.sql`, `015_audit_shop_reference.sql`, then `016_site_administrator.sql`, `017_order_purchase_date.sql`, and `018_discord_alerts.sql`.
+Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, `007_user_integrations.sql`, `008_supplier_market_data.sql`, `009_etsy_sales_by_listing.sql`, `010_etsy_views_audit.sql`, `011_order_workflow.sql`, `012_etsy_webhook_inventory.sql`, `013_etsy_listing_images.sql`, `014_user_api_pause.sql`, `015_audit_shop_reference.sql`, then `016_site_administrator.sql`, `017_order_purchase_date.sql`, `018_discord_alerts.sql`, and `019_order_progress_steps.sql`.
 
 Migration `005_user_accounts.sql` creates the user-account table and adds an optional owner reference to shops. Existing shops remain unassigned until the account migration step assigns them. Do not remove the legacy admin login yet; multi-user login and ownership checks are introduced in following steps.
 
@@ -24,6 +24,8 @@ Migration `009_etsy_sales_by_listing.sql` stores Etsy receipt transaction quanti
 Migration `010_etsy_views_audit.sql` stores Etsy listing view totals and account events such as account creation, successful login, and logout. Run it before using the product view counts or the administration audit log.
 
 Migration `011_order_workflow.sql` stores supplier order references, carrier/tracking information, and the link between imported Etsy order lines and receipts. Run it before using the order workflow.
+
+Migration `019_order_progress_steps.sql` stores up to five shop-specific internal order steps and manual completion timestamps. Orders with a tracking number move to the built-in **Terminées** view automatically; marking an order complete without tracking only updates this site and does not send an Etsy shipping notification. Etsy's custom progress steps are not exposed in the current Etsy Open API, so these intermediate steps stay inside this app.
 
 Migration `014_user_api_pause.sql` adds the per-account pause used by the dashboard button. While paused, external Etsy and AliExpress calls are rejected for that account; Etsy webhooks are acknowledged and ignored. Other accounts continue normally.
 

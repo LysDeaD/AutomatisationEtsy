@@ -655,6 +655,9 @@ export async function processEtsyWebhook(payload) {
            OR (orders.status='shipped' AND EXCLUDED.status='received') THEN orders.status ELSE EXCLUDED.status END,
          updated_at=NOW() RETURNING status`, [shopId, receiptMatch[1], status]
     );
+    await pool.query(`UPDATE orders o SET progress_step_id=(SELECT s.id FROM order_progress_steps s WHERE s.shop_id=o.shop_id ORDER BY s.position,s.id LIMIT 1)
+      WHERE o.shop_id=$1 AND o.external_order_id=$2 AND o.progress_step_id IS NULL AND o.manually_completed_at IS NULL
+        AND COALESCE(o.tracking_code,'')='' AND o.status<>'cancelled'`, [shopId, receiptMatch[1]]);
     const orderAction = ({"order.paid":"paiement reçu", "order.shipped":"expédiée", "order.delivered":"livrée", "order.canceled":"annulée"})[eventType];
     await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : commande #${receiptMatch[1]} ${orderAction}.`, shopId);
     if (!previous.rowCount || previous.rows[0].status !== updatedOrder.rows[0].status) {
@@ -942,6 +945,8 @@ export async function syncShopReceipts(shopId) {
          RETURNING id`,
         [shopId, String(receiptId), customer, status, total, purchaseDate]
       );
+      await client.query(`UPDATE orders o SET progress_step_id=(SELECT s.id FROM order_progress_steps s WHERE s.shop_id=o.shop_id ORDER BY s.position,s.id LIMIT 1)
+        WHERE o.id=$1 AND o.progress_step_id IS NULL AND o.manually_completed_at IS NULL AND COALESCE(o.tracking_code,'')='' AND o.status<>'cancelled'`, [savedOrder.rows[0].id]);
       for (const transaction of Array.isArray(receipt.transactions) ? receipt.transactions : []) {
         if (transaction.transaction_id == null || transaction.listing_id == null) continue;
         await client.query(

@@ -631,6 +631,100 @@ router.delete("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
   }
 });
 
+router.get("/shops/:shopId/order-progress-steps", async (req, res) => {
+  try {
+    const result = await pool.query("SELECT id,name,position FROM order_progress_steps WHERE shop_id=$1 ORDER BY position,id", [req.params.shopId]);
+    res.json(result.rows);
+  } catch (error) { console.error("Order progress steps read failed:", error.message); res.status(500).json({ error: "Impossible de lire les étapes de commandes." }); }
+});
+
+router.post("/shops/:shopId/order-progress-steps", async (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  if (!name || name.length > 60) return res.status(400).json({ error: "Le nom de l’étape doit contenir entre 1 et 60 caractères." });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT id FROM shops WHERE id=$1 FOR UPDATE", [req.params.shopId]);
+    const existing = await client.query("SELECT position FROM order_progress_steps WHERE shop_id=$1", [req.params.shopId]);
+    if (existing.rowCount >= 5) { await client.query("ROLLBACK"); return res.status(409).json({ error: "Tu as déjà créé les 5 étapes personnalisées maximum." }); }
+    const used = new Set(existing.rows.map(row => Number(row.position)));
+    const position = [1,2,3,4,5].find(value => !used.has(value));
+    const inserted = await client.query("INSERT INTO order_progress_steps(shop_id,name,position) VALUES($1,$2,$3) RETURNING id,name,position", [req.params.shopId,name,position]);
+    if (position === 1) await client.query("UPDATE orders SET progress_step_id=$1 WHERE shop_id=$2 AND progress_step_id IS NULL AND manually_completed_at IS NULL AND COALESCE(tracking_code,'')='' AND status<>'cancelled'", [inserted.rows[0].id,req.params.shopId]);
+    await client.query("COMMIT");
+    await logUserAction(req.user.id, `Étape de commande « ${name} » créée.`, req.params.shopId);
+    res.status(201).json(inserted.rows[0]);
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Order progress step create failed:", error.message);
+    res.status(error.code === "23505" ? 409 : 500).json({ error: error.code === "23505" ? "Une étape portant ce nom existe déjà." : "Impossible de créer l’étape de commande." });
+  } finally { client.release(); }
+});
+
+router.put("/shops/:shopId/order-progress-steps/:stepId", async (req, res) => {
+  if (!asPositiveId(req.params.stepId)) return res.status(400).json({ error: "Identifiant d’étape invalide." });
+  const name = String(req.body?.name || "").trim();
+  if (!name || name.length > 60) return res.status(400).json({ error: "Le nom de l’étape doit contenir entre 1 et 60 caractères." });
+  try {
+    const result = await pool.query("UPDATE order_progress_steps SET name=$1 WHERE id=$2 AND shop_id=$3 RETURNING id,name,position", [name,req.params.stepId,req.params.shopId]);
+    if (!result.rowCount) return res.status(404).json({ error: "Étape introuvable." });
+    await logUserAction(req.user.id, `Étape de commande renommée « ${name} ».`, req.params.shopId);
+    res.json(result.rows[0]);
+  } catch (error) {
+    console.error("Order progress step update failed:", error.message);
+    res.status(error.code === "23505" ? 409 : 500).json({ error: error.code === "23505" ? "Une étape portant ce nom existe déjà." : "Impossible de modifier l’étape." });
+  }
+});
+
+router.delete("/shops/:shopId/order-progress-steps/:stepId", async (req, res) => {
+  if (!asPositiveId(req.params.stepId)) return res.status(400).json({ error: "Identifiant d’étape invalide." });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const removed = await client.query("DELETE FROM order_progress_steps WHERE id=$1 AND shop_id=$2 RETURNING name", [req.params.stepId,req.params.shopId]);
+    if (!removed.rowCount) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Étape introuvable." }); }
+    await client.query(`UPDATE orders o SET progress_step_id=(SELECT s.id FROM order_progress_steps s WHERE s.shop_id=o.shop_id ORDER BY s.position,s.id LIMIT 1)
+      WHERE o.shop_id=$1 AND o.progress_step_id IS NULL AND o.manually_completed_at IS NULL AND COALESCE(o.tracking_code,'')='' AND o.status<>'cancelled'`, [req.params.shopId]);
+    await client.query("COMMIT");
+    await logUserAction(req.user.id, `Étape de commande « ${removed.rows[0].name} » supprimée; les commandes ouvertes ont été replacées dans la première étape disponible.`, req.params.shopId);
+    res.json({ ok: true });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Order progress step delete failed:", error.message);
+    res.status(500).json({ error: "Impossible de supprimer l’étape." });
+  } finally { client.release(); }
+});
+
+router.post("/shops/:shopId/orders/:orderId/progress", async (req, res) => {
+  if (!asPositiveId(req.params.orderId)) return res.status(400).json({ error: "Identifiant de commande invalide." });
+  const stageId = req.body?.stepId == null || req.body.stepId === "" ? null : Number(req.body.stepId);
+  if (stageId !== null && !asPositiveId(stageId)) return res.status(400).json({ error: "Étape de progression invalide." });
+  try {
+    if (stageId !== null) {
+      const step = await pool.query("SELECT id FROM order_progress_steps WHERE id=$1 AND shop_id=$2", [stageId,req.params.shopId]);
+      if (!step.rowCount) return res.status(404).json({ error: "Étape introuvable pour cette boutique." });
+    }
+    const updated = await pool.query(`UPDATE orders SET progress_step_id=$1,updated_at=NOW() WHERE id=$2 AND shop_id=$3
+      AND manually_completed_at IS NULL AND COALESCE(tracking_code,'')='' AND status<>'cancelled' RETURNING external_order_id`, [stageId,req.params.orderId,req.params.shopId]);
+    if (!updated.rowCount) return res.status(409).json({ error: "Commande introuvable, annulée ou déjà terminée." });
+    await logUserAction(req.user.id, `Progression de la commande Etsy #${updated.rows[0].external_order_id} mise à jour.`, req.params.shopId);
+    res.json({ ok: true });
+  } catch (error) { console.error("Order progress update failed:", error.message); res.status(500).json({ error: "Impossible de modifier la progression de la commande." }); }
+});
+
+router.post("/shops/:shopId/orders/:orderId/complete", async (req, res) => {
+  if (!asPositiveId(req.params.orderId)) return res.status(400).json({ error: "Identifiant de commande invalide." });
+  try {
+    const completed = await pool.query(`UPDATE orders SET manually_completed_at=COALESCE(manually_completed_at,NOW()),updated_at=NOW()
+      WHERE id=$1 AND shop_id=$2 AND status<>'cancelled' AND COALESCE(tracking_code,'')='' AND manually_completed_at IS NULL
+      RETURNING external_order_id`, [req.params.orderId,req.params.shopId]);
+    if (!completed.rowCount) return res.status(409).json({ error: "Commande introuvable, annulée ou déjà terminée." });
+    await logUserAction(req.user.id, `Commande Etsy #${completed.rows[0].external_order_id} marquée terminée sans numéro de suivi dans le site.`, req.params.shopId);
+    await sendDiscordAlert(req.user.id, "orders", { title: "Commande marquée terminée", description: `La commande Etsy #${completed.rows[0].external_order_id} a été marquée terminée sans numéro de suivi.`, color: 0x57f287 });
+    res.json({ ok: true, internalOnly: true });
+  } catch (error) { console.error("Order manual completion failed:", error.message); res.status(500).json({ error: "Impossible de terminer la commande." }); }
+});
+
 router.get("/shops/:shopId/orders", async (req, res) => {
   if (!asPositiveId(req.params.shopId)) return res.status(400).json({ error: "Invalid shop ID" });
   try {
@@ -641,8 +735,11 @@ router.get("/shops/:shopId/orders", async (req, res) => {
               COALESCE(o.customer_label, 'Client Etsy') AS client,
               CASE o.status WHEN 'received' THEN 'Commande client reçue' WHEN 'supplier_paid' THEN 'Commandée fournisseur'
                 WHEN 'shipped' THEN 'Expédiée' WHEN 'delivered' THEN 'Livrée' WHEN 'cancelled' THEN 'Annulée' ELSE o.status END AS statut,
-              o.sale_amount, o.supplier_order_reference, o.carrier_name, o.tracking_code, o.shipped_at, o.purchase_date, o.created_at
-       FROM orders o LEFT JOIN etsy_order_lines l ON l.order_id=o.id
+              o.sale_amount, o.supplier_order_reference, o.carrier_name, o.tracking_code, o.shipped_at, o.purchase_date, o.created_at,
+              o.progress_step_id, s.name AS progress_step_name, o.manually_completed_at,
+              (COALESCE(o.tracking_code,'')<>'' OR o.manually_completed_at IS NOT NULL OR o.status IN ('shipped','delivered')) AS is_completed
+       FROM orders o LEFT JOIN order_progress_steps s ON s.id=o.progress_step_id AND s.shop_id=o.shop_id
+       LEFT JOIN etsy_order_lines l ON l.order_id=o.id
        LEFT JOIN products p ON p.shop_id=o.shop_id AND p.etsy_listing_id=l.listing_id
        WHERE o.shop_id=$1 GROUP BY o.id ORDER BY o.created_at DESC,o.id DESC`, [req.params.shopId]
     )).rows);
