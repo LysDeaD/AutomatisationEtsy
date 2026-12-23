@@ -340,6 +340,20 @@ export async function uploadEtsyListingImage(shopId, listingId, imageBytes, mime
   return { imageUrl };
 }
 
+export async function uploadEtsyListingVideo(shopId, listingId, videoBytes, fileName) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id,c.scopes FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  if (!connection.rows[0].scopes.includes("listings_w")) throw new Error("Autorise listings_w en reconnectant Etsy pour ajouter une vidéo.");
+  const token = await validAccessToken(shopId);
+  const form = new FormData();
+  form.append("video", new Blob([videoBytes]), fileName);
+  form.append("name", fileName);
+  return etsyFetch(`${API_BASE}/application/shops/${connection.rows[0].external_shop_id}/listings/${listingId}/videos`, token, { method: "POST", body: form });
+}
+
 export async function publishEtsyListing(shopId, listingId) {
   const connection = await pool.query(
     `SELECT s.external_shop_id,c.scopes FROM shops s JOIN etsy_connections c ON c.shop_id=s.id

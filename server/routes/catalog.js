@@ -1,8 +1,9 @@
 import { Router } from "express";
+import Busboy from "busboy";
 import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
 import { decryptSecret } from "../secrets.js";
-import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingOptions, createEtsyDraftListing, uploadEtsyListingImage, publishEtsyListing } from "../etsy/oauth.js";
+import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingOptions, createEtsyDraftListing, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
 import { requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
 
@@ -17,6 +18,27 @@ router.param("shopId", async (req, res, next, shopId) => {
 const asPositiveId = value => /^\d+$/.test(String(value)) && Number(value) > 0;
 const asNonNegativeInt = value => Number.isInteger(Number(value)) && Number(value) >= 0;
 const asScore = value => value === null || value === "" || (asNonNegativeInt(value) && Number(value) <= 100);
+
+function receiveListingMedia(req) {
+  return new Promise((resolve, reject) => {
+    let kind = "", file = null, failure = null;
+    let parser;
+    try { parser = Busboy({ headers: req.headers, limits: { files: 1, fields: 1, fileSize: 100 * 1024 * 1024 } }); }
+    catch { reject(new Error("Le fichier doit être envoyé en multipart/form-data.")); return; }
+    parser.on("field", (name, value) => { if (name === "kind") kind = value; });
+    parser.on("file", (name, stream, info) => {
+      if (name !== "file") { failure = new Error("Champ fichier invalide."); stream.resume(); return; }
+      const chunks = [];
+      stream.on("data", chunk => chunks.push(chunk));
+      stream.on("limit", () => { failure = new Error("Le fichier vidéo dépasse la limite de 100 Mo."); });
+      stream.on("end", () => { file = { bytes: Buffer.concat(chunks), mimeType: info.mimeType, fileName: info.filename }; });
+    });
+    parser.on("filesLimit", () => { failure = new Error("Envoie un seul fichier par requête."); });
+    parser.on("error", error => reject(error));
+    parser.on("close", () => failure ? reject(failure) : resolve({ kind, file }));
+    req.pipe(parser);
+  });
+}
 
 router.get("/shops", async (req, res) => {
   try {
@@ -135,6 +157,29 @@ router.post("/shops/:shopId/products/:productId/etsy-image", requireApiActive, a
   } catch (error) {
     console.error("Etsy listing image upload failed:", error.message);
     res.status(502).json({ error: error.message || "Etsy n’a pas pu recevoir cette image." });
+  }
+});
+
+router.post("/shops/:shopId/products/:productId/etsy-media", requireApiActive, async (req, res) => {
+  if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.productId)) return res.status(400).json({ error: "Identifiant de boutique ou produit invalide." });
+  try {
+    const { kind, file } = await receiveListingMedia(req);
+    if (!file?.bytes?.length) return res.status(400).json({ error: "Sélectionne un fichier à envoyer." });
+    const isImage = kind === "image" && ["image/jpeg", "image/png", "image/gif"].includes(file.mimeType);
+    const isVideo = kind === "video" && ["video/mp4", "video/quicktime", "video/x-flv", "audio/aac", "audio/aacp", "video/x-msvideo", "video/avi", "video/3gpp", "video/mpeg"].includes(file.mimeType);
+    if (!isImage && !isVideo) return res.status(400).json({ error: "Format de photo ou vidéo non pris en charge." });
+    if (isImage && file.bytes.length > 6 * 1024 * 1024) return res.status(400).json({ error: "Chaque photo doit faire 6 Mo maximum." });
+    const product = await pool.query("SELECT name,etsy_listing_id FROM products WHERE id=$1 AND shop_id=$2", [req.params.productId, req.params.shopId]);
+    if (!product.rowCount || product.rows[0].etsy_listing_id == null) return res.status(404).json({ error: "Ce produit n’est pas encore lié à une annonce Etsy." });
+    const safeName = String(file.fileName || (isImage ? "photo-etsy.jpg" : "video-etsy.mp4")).replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 120) || "media-etsy";
+    const result = isImage
+      ? await uploadEtsyListingImage(req.params.shopId, String(product.rows[0].etsy_listing_id), file.bytes, file.mimeType, safeName)
+      : await uploadEtsyListingVideo(req.params.shopId, String(product.rows[0].etsy_listing_id), file.bytes, safeName);
+    await logUserAction(req.user.id, `${isImage ? "Photo" : "Vidéo"} ajoutée au brouillon Etsy « ${product.rows[0].name} ».`, req.params.shopId);
+    res.json(result);
+  } catch (error) {
+    console.error("Etsy listing media upload failed:", error.message);
+    res.status(502).json({ error: error.message || "Etsy n’a pas pu recevoir ce média." });
   }
 });
 
