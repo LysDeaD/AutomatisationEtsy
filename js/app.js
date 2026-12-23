@@ -77,6 +77,7 @@ function financeAccountBreakdowns(currency){
   const norm=value=>String(value||'').toLowerCase().replace(/[\s-]+/g,'_');
   const code=entry=>`${norm(entry.ledger_type)} ${norm(entry.description)}`;
   const gross=paymentSum('posted_gross','amount_gross');
+  const saleCount=new Set(payments.map(payment=>payment.receipt_id).filter(value=>value!==null&&value!==undefined).map(String)).size;
   const paymentNet=paymentSum('adjusted_net','posted_net','amount_net');
   const refundAdjustments=payments.flatMap(payment=>Array.isArray(payment.payment_adjustments)?payment.payment_adjustments:[]).filter(adjustment=>adjustment.is_success!==false);
   const adjustmentAmount=adjustment=>{const value=adjustment.shop_total_adjustment_amount??adjustment.total_adjustment_amount;return value===null||value===undefined?null:financeAmount(value)};
@@ -84,6 +85,9 @@ function financeAccountBreakdowns(currency){
   const ledgerRefunds=ledgerAmounts(entry=>/refund/.test(code(entry))&&/(refund_gross|refund|sales_tax_refund|buyer_fee_refund)/.test(code(entry)));
   const refundTotal=availableRefunds.length?-availableRefunds.reduce((sum,value)=>sum+Math.abs(value),0):ledgerRefunds.reduce((sum,value)=>sum+Math.min(0,value),0);
   const refundCount=availableRefunds.length||new Set(ledger.filter(entry=>/refund/.test(code(entry))).map(entry=>String(entry.reference_id??entry.entry_id))).size;
+  const adjustmentItems=refundAdjustments.flatMap(adjustment=>Array.isArray(adjustment.payment_adjustment_items)?adjustment.payment_adjustment_items:[]);
+  const processingItemCredits=adjustmentItems.filter(item=>/processing_fee|payment_processing/.test(norm(item.adjustment_type))&&item.shop_amount!==null&&item.shop_amount!==undefined).reduce((sum,item)=>sum+Math.abs(financeAmount(item.shop_amount)||0),0);
+  const processingFeeAdjustments=refundAdjustments.filter(adjustment=>adjustment.total_fee_adjustment_amount!==null&&adjustment.total_fee_adjustment_amount!==undefined&&payments.some(payment=>String(payment.payment_id)===String(adjustment.payment_id)&&(payment.currency||currency)===currency)).reduce((sum,adjustment)=>sum+Math.abs(financeAmount(adjustment.total_fee_adjustment_amount)||0),0);
   const feeBuckets=[
     ['Frais de mise en vente',entry=>/(listing|renew|auto_renew)/.test(code(entry))&&!/shipping_label/.test(code(entry))],
     ['Frais de transaction',entry=>/(transaction|gift_wrap)/.test(code(entry))&&!/(payment_processing|refund_processing)/.test(code(entry))],
@@ -92,13 +96,20 @@ function financeAccountBreakdowns(currency){
     ['TVA sur les frais de vente',entry=>/vat/.test(code(entry))&&!/(sales_tax|buyer_fee)/.test(code(entry))],
     ['Frais d’ouverture de la boutique',entry=>/seller_onboarding_fee/.test(code(entry))]
   ].map(([label,predicate])=>[label,splitAmounts(ledgerAmounts(predicate))]);
+  const processingBucket=feeBuckets.find(([label])=>label==='Frais de traitement');
+  if(processingBucket){
+    const processingEntries=ledgerAmounts(entry=>/(payment_processing|processing_fee)/.test(code(entry)));
+    const processingDebits=processingEntries.reduce((sum,value)=>sum+Math.min(0,value),0);
+    const ledgerCredits=processingEntries.reduce((sum,value)=>sum+Math.max(0,value),0);
+    processingBucket[1]={fees:processingDebits,credits:processingItemCredits||processingFeeAdjustments||ledgerCredits};
+  }
   const marketingBuckets=[
     ['Publicité sur Etsy',entry=>/(^|\s)(prolist|etsy_ads)(\s|$)/.test(code(entry))],
     ['Publicité externe',entry=>/offsite_ads_fee/.test(code(entry))]
   ].map(([label,predicate])=>[label,splitAmounts(ledgerAmounts(predicate))]);
   const salesTax=splitAmounts(ledgerAmounts(entry=>/(sales_tax|buyer_fee)/.test(code(entry))));
   const feeTable=items=>table(['Poste','Frais','Crédits'],items.map(([label,amounts])=>[label,financeMoney(amounts.fees*100,currency),financeMoney(amounts.credits*100,currency)]));
-  return`<details class="finance-disclosure"><summary>Ventes, remboursements et taxes</summary>${table(['Poste','Montant Etsy'],[['Total des ventes',financeMoney(gross*100,currency)],['Remboursements ('+refundCount+')',financeMoney(refundTotal*100,currency)],['Droits, frais et taxes payés par l’acheteur, reversés par Etsy',financeMoney(salesTax.fees*100,currency)],['Crédits sur droits, frais et taxes acheteur',financeMoney(salesTax.credits*100,currency)],['Net des paiements Etsy après ajustements',financeMoney(paymentNet*100,currency)]])}<p class="note finance-breakdown-note">Le total des ventes vient du brut posté des paiements. Les remboursements sont lus dans les ajustements de paiement Etsy, avec le journal comme recours si ces détails sont absents. Les crédits sont affichés séparément au lieu d’être mélangés aux frais.</p></details><details class="finance-disclosure"><summary>Détail des frais Etsy et crédits</summary>${feeTable(feeBuckets)}<p class="note finance-breakdown-note">Les frais et leurs crédits sont séparés selon le signe des écritures Etsy. La TVA est repérée dans les écritures VAT du journal, y compris les entrées reliées aux frais.</p></details><details class="finance-disclosure"><summary>Frais de marketing et publicité externe</summary>${feeTable(marketingBuckets)}<p class="note finance-breakdown-note">Etsy expose les dépenses globales dans le journal; l’API ne fournit pas leur ventilation par annonce dans cette intégration.</p></details>`;
+  return`<details class="finance-disclosure"><summary>Ventes, remboursements et taxes</summary>${table(['Poste','Montant Etsy'],[['Total des ventes ('+saleCount+')',financeMoney(gross*100,currency)],['Remboursements ('+refundCount+')',financeMoney(refundTotal*100,currency)],['Droits, frais et taxes payés par l’acheteur, reversés par Etsy',financeMoney(salesTax.fees*100,currency)],['Crédits sur droits, frais et taxes acheteur',financeMoney(salesTax.credits*100,currency)],['Net des paiements Etsy après ajustements',financeMoney(paymentNet*100,currency)]])}<p class="note finance-breakdown-note">Le total des ventes vient du brut posté des paiements. Les remboursements sont lus dans les ajustements de paiement Etsy, avec le journal comme recours si ces détails sont absents. Les crédits sont affichés séparément au lieu d’être mélangés aux frais.</p></details><details class="finance-disclosure"><summary>Détail des frais Etsy et crédits</summary>${feeTable(feeBuckets)}<p class="note finance-breakdown-note">Les frais et leurs crédits sont séparés selon le signe des écritures Etsy. La TVA est repérée dans les écritures VAT du journal, y compris les entrées reliées aux frais.</p></details><details class="finance-disclosure"><summary>Frais de marketing et publicité externe</summary>${feeTable(marketingBuckets)}<p class="note finance-breakdown-note">Etsy expose les dépenses globales dans le journal; l’API ne fournit pas leur ventilation par annonce dans cette intégration.</p></details>`;
 }
 function financePanel(){
   const ready=financeDataShopId===activeShopId&&financeDataPeriod,data=ready?financeData:null;
