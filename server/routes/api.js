@@ -159,11 +159,21 @@ router.post("/alerts/discord/test", async (req, res) => {
   if (webhook.protocol !== "https:" || !["discord.com", "discordapp.com"].includes(webhook.hostname) || !/^\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+\/?$/.test(webhook.pathname)) {
     return res.status(400).json({ error: "Utilise l’URL complète d’un webhook Discord (discord.com/api/webhooks/…)." });
   }
+  webhook.searchParams.set("wait", "true");
   try {
     const response = await fetch(webhook, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: `✅ Test du webhook Discord depuis Automatisation Etsy · ${new Date().toLocaleString("fr-FR")}` }),
+      body: JSON.stringify({
+        allowed_mentions: { parse: [] },
+        embeds: [{
+          title: "Webhook Discord opérationnel",
+          description: "La connexion entre Automatisation Etsy et ce salon Discord fonctionne.",
+          color: 0x5865f2,
+          timestamp: new Date().toISOString(),
+          footer: { text: "Test · Automatisation Etsy" }
+        }]
+      }),
       redirect: "error",
       signal: AbortSignal.timeout(10_000)
     });
@@ -183,7 +193,8 @@ router.post("/alerts/discord/test", async (req, res) => {
       }
       return res.status(502).json({ error: response.status === 401 || response.status === 404 ? "Discord refuse ce webhook. Vérifie que l’URL est complète et toujours active." : `Discord a refusé le test (HTTP ${response.status}).` });
     }
-    return res.json({ ok: true });
+    const message = await response.json().catch(() => null);
+    return res.json({ ok: true, messageId: message?.id || null, channelId: message?.channel_id || null });
   } catch (error) {
     console.error("Discord webhook test request failed:", error.message);
     return res.status(502).json({ error: "Impossible de joindre Discord. Vérifie l’URL et réessaie." });
