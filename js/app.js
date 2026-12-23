@@ -542,9 +542,9 @@ document.addEventListener('submit',async event=>{
   }catch(error){$('orderWorkflowError').textContent=error.message}
   finally{submit.disabled=false;submit.textContent='Enregistrer'}
 });
-draw();
 let liveShops=[];
 let activeShopId=null;
+draw();
 async function loadLiveProducts(){
   if(!activeShopId){D.prod=[];return}
   const response=await fetch(`/api/shops/${activeShopId}/products`);
