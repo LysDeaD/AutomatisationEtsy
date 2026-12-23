@@ -41,7 +41,7 @@ Set `ETSY_KEYSTRING`, `ETSY_SHARED_SECRET`, and `ETSY_REDIRECT_URI` in Render. G
 
 ## Connected screen
 
-After administrator login, the dashboard loads shops, products, and imported orders from Neon. Product add/edit/delete operations affect Neon only; they do not publish changes to Etsy. Other dashboard sections still use demonstration data. Order import is read-only and does not place supplier orders.
+After login, the dashboard loads shops, products, and imported orders from Neon. Adding a product creates an Etsy draft and saves it in Neon. From the product detail, upload a JPG, PNG, or GIF image and explicitly publish the draft to Etsy. Editing and deleting existing products still affect Neon only. Order import is read-only and does not place supplier orders.
 
 ## Render environment
 

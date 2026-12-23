@@ -2,7 +2,7 @@ import { Router } from "express";
 import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
 import { decryptSecret } from "../secrets.js";
-import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingOptions, createEtsyDraftListing } from "../etsy/oauth.js";
+import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingOptions, createEtsyDraftListing, uploadEtsyListingImage, publishEtsyListing } from "../etsy/oauth.js";
 import { requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
 
@@ -115,6 +115,41 @@ router.post("/shops/:shopId/etsy-listings", requireApiActive, async (req, res) =
   } catch (error) {
     console.error("Etsy draft listing creation failed:", error.message);
     res.status(502).json({ error: error.message || "Etsy n’a pas pu créer le brouillon." });
+  }
+});
+
+router.post("/shops/:shopId/products/:productId/etsy-image", requireApiActive, async (req, res) => {
+  if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.productId)) return res.status(400).json({ error: "Identifiant de boutique ou produit invalide." });
+  const dataUrl = String(req.body?.imageData || "");
+  const match = dataUrl.match(/^data:(image\/(?:jpeg|png|gif));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return res.status(400).json({ error: "Choisis une image JPG, PNG ou GIF valide." });
+  const imageBytes = Buffer.from(match[2], "base64");
+  if (!imageBytes.length || imageBytes.length > 6 * 1024 * 1024) return res.status(400).json({ error: "L’image doit faire moins de 6 Mo." });
+  try {
+    const product = await pool.query("SELECT name,etsy_listing_id FROM products WHERE id=$1 AND shop_id=$2", [req.params.productId, req.params.shopId]);
+    if (!product.rowCount || product.rows[0].etsy_listing_id == null) return res.status(404).json({ error: "Ce produit n’est pas encore lié à une annonce Etsy." });
+    const safeName = String(req.body?.fileName || "photo-etsy.jpg").replace(/[^\p{L}\p{N}._-]/gu, "_").slice(0, 120) || "photo-etsy.jpg";
+    const result = await uploadEtsyListingImage(req.params.shopId, String(product.rows[0].etsy_listing_id), imageBytes, match[1], safeName);
+    await logUserAction(req.user.id, `Photo ajoutée au brouillon Etsy « ${product.rows[0].name} ».`, req.params.shopId);
+    res.json(result);
+  } catch (error) {
+    console.error("Etsy listing image upload failed:", error.message);
+    res.status(502).json({ error: error.message || "Etsy n’a pas pu recevoir cette image." });
+  }
+});
+
+router.post("/shops/:shopId/products/:productId/etsy-publish", requireApiActive, async (req, res) => {
+  if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.productId)) return res.status(400).json({ error: "Identifiant de boutique ou produit invalide." });
+  try {
+    const product = await pool.query("SELECT name,etsy_listing_id,etsy_image_url FROM products WHERE id=$1 AND shop_id=$2", [req.params.productId, req.params.shopId]);
+    if (!product.rowCount || product.rows[0].etsy_listing_id == null) return res.status(404).json({ error: "Ce produit n’est pas lié à une annonce Etsy." });
+    if (!product.rows[0].etsy_image_url) return res.status(409).json({ error: "Ajoute d’abord une photo à l’annonce Etsy." });
+    const result = await publishEtsyListing(req.params.shopId, String(product.rows[0].etsy_listing_id));
+    await logUserAction(req.user.id, `Annonce Etsy publiée : « ${product.rows[0].name} ».`, req.params.shopId);
+    res.json(result);
+  } catch (error) {
+    console.error("Etsy listing publish failed:", error.message);
+    res.status(502).json({ error: error.message || "Etsy n’a pas pu publier cette annonce." });
   }
 });
 

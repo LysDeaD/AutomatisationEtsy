@@ -36,15 +36,16 @@ export function decryptToken(value) {
 async function etsyFetch(url, accessToken, options = {}) {
   const { keystring, sharedSecret } = config();
   const isFormBody = options.body instanceof URLSearchParams;
+  const isMultipartBody = typeof FormData !== "undefined" && options.body instanceof FormData;
   const response = await fetch(url, {
     method: options.method || "GET",
     headers: {
       "x-api-key": `${keystring}:${sharedSecret}`,
       Authorization: `Bearer ${accessToken}`,
       Accept: "application/json",
-      ...(options.body !== undefined ? { "Content-Type": options.contentType || (isFormBody ? "application/x-www-form-urlencoded" : "application/json") } : {}),
+      ...(options.body !== undefined && !isMultipartBody ? { "Content-Type": options.contentType || (isFormBody ? "application/x-www-form-urlencoded" : "application/json") } : {}),
     },
-    body: options.body === undefined ? undefined : isFormBody || typeof options.body === "string" ? options.body : JSON.stringify(options.body),
+    body: options.body === undefined ? undefined : isFormBody || isMultipartBody || typeof options.body === "string" ? options.body : JSON.stringify(options.body),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(`Etsy API returned ${response.status}: ${result.error || result.message || "request failed"}`);
@@ -321,6 +322,35 @@ export async function createEtsyDraftListing(shopId, input) {
   const listingId = result.listing_id;
   if (!listingId) throw new Error("Etsy a répondu sans identifiant d’annonce.");
   return { listingId: String(listingId), listingUrl: `https://www.etsy.com/listing/${listingId}`, state: String(result.state || "draft") };
+}
+
+export async function uploadEtsyListingImage(shopId, listingId, imageBytes, mimeType, fileName) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id,c.scopes FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  if (!connection.rows[0].scopes.includes("listings_w")) throw new Error("Autorise listings_w en reconnectant Etsy pour ajouter une image.");
+  const token = await validAccessToken(shopId);
+  const form = new FormData();
+  form.append("image", new Blob([imageBytes], { type: mimeType }), fileName);
+  const result = await etsyFetch(`${API_BASE}/application/shops/${connection.rows[0].external_shop_id}/listings/${listingId}/images`, token, { method: "POST", body: form });
+  const imageUrl = result.url_fullxfull || result.url_570xN || result.url_170x135 || null;
+  await pool.query("UPDATE products SET etsy_image_url=COALESCE($1,etsy_image_url),updated_at=NOW() WHERE shop_id=$2 AND etsy_listing_id=$3", [imageUrl, shopId, listingId]);
+  return { imageUrl };
+}
+
+export async function publishEtsyListing(shopId, listingId) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id,c.scopes FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  if (!connection.rows[0].scopes.includes("listings_w")) throw new Error("Autorise listings_w en reconnectant Etsy pour publier l’annonce.");
+  const token = await validAccessToken(shopId);
+  await etsyFetch(`${API_BASE}/application/shops/${connection.rows[0].external_shop_id}/listings/${listingId}`, token, { method: "PATCH", body: new URLSearchParams({ state: "active" }) });
+  await pool.query("UPDATE products SET etsy_listing_state='active',updated_at=NOW() WHERE shop_id=$1 AND etsy_listing_id=$2", [shopId, listingId]);
+  return { state: "active", listingUrl: `https://www.etsy.com/listing/${listingId}` };
 }
 
 // Etsy sends notifications for individual objects. Fetch the authoritative current
