@@ -17,6 +17,7 @@ router.param("shopId", async (req, res, next, shopId) => {
   } catch (error) { console.error("Shop ownership check failed:", error.message); res.status(500).json({ error: "Could not verify shop access" }); }
 });
 const asPositiveId = value => /^\d+$/.test(String(value)) && Number(value) > 0;
+const asHexColor = value => typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
 const asNonNegativeInt = value => Number.isInteger(Number(value)) && Number(value) >= 0;
 const asScore = value => value === null || value === "" || (asNonNegativeInt(value) && Number(value) <= 100);
 
@@ -633,14 +634,16 @@ router.delete("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
 
 router.get("/shops/:shopId/order-progress-steps", async (req, res) => {
   try {
-    const result = await pool.query("SELECT id,name,position FROM order_progress_steps WHERE shop_id=$1 ORDER BY position,id", [req.params.shopId]);
+    const result = await pool.query("SELECT id,name,position,color FROM order_progress_steps WHERE shop_id=$1 ORDER BY position,id", [req.params.shopId]);
     res.json(result.rows);
   } catch (error) { console.error("Order progress steps read failed:", error.message); res.status(500).json({ error: "Impossible de lire les étapes de commandes." }); }
 });
 
 router.post("/shops/:shopId/order-progress-steps", async (req, res) => {
   const name = String(req.body?.name || "").trim();
+  const color = String(req.body?.color || "").trim();
   if (!name || name.length > 60) return res.status(400).json({ error: "Le nom de l’étape doit contenir entre 1 et 60 caractères." });
+  if (!asHexColor(color)) return res.status(400).json({ error: "Indique une couleur hexadécimale au format #RRGGBB." });
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -649,7 +652,7 @@ router.post("/shops/:shopId/order-progress-steps", async (req, res) => {
     if (existing.rowCount >= 5) { await client.query("ROLLBACK"); return res.status(409).json({ error: "Tu as déjà créé les 5 étapes personnalisées maximum." }); }
     const used = new Set(existing.rows.map(row => Number(row.position)));
     const position = [1,2,3,4,5].find(value => !used.has(value));
-    const inserted = await client.query("INSERT INTO order_progress_steps(shop_id,name,position) VALUES($1,$2,$3) RETURNING id,name,position", [req.params.shopId,name,position]);
+    const inserted = await client.query("INSERT INTO order_progress_steps(shop_id,name,position,color) VALUES($1,$2,$3,$4) RETURNING id,name,position,color", [req.params.shopId,name,position,color.toUpperCase()]);
     await client.query("COMMIT");
     await logUserAction(req.user.id, `Étape de commande « ${name} » créée.`, req.params.shopId);
     res.status(201).json(inserted.rows[0]);
@@ -663,9 +666,11 @@ router.post("/shops/:shopId/order-progress-steps", async (req, res) => {
 router.put("/shops/:shopId/order-progress-steps/:stepId", async (req, res) => {
   if (!asPositiveId(req.params.stepId)) return res.status(400).json({ error: "Identifiant d’étape invalide." });
   const name = String(req.body?.name || "").trim();
+  const color = String(req.body?.color || "").trim();
   if (!name || name.length > 60) return res.status(400).json({ error: "Le nom de l’étape doit contenir entre 1 et 60 caractères." });
+  if (!asHexColor(color)) return res.status(400).json({ error: "Indique une couleur hexadécimale au format #RRGGBB." });
   try {
-    const result = await pool.query("UPDATE order_progress_steps SET name=$1 WHERE id=$2 AND shop_id=$3 RETURNING id,name,position", [name,req.params.stepId,req.params.shopId]);
+    const result = await pool.query("UPDATE order_progress_steps SET name=$1,color=$2 WHERE id=$3 AND shop_id=$4 RETURNING id,name,position,color", [name,color.toUpperCase(),req.params.stepId,req.params.shopId]);
     if (!result.rowCount) return res.status(404).json({ error: "Étape introuvable." });
     await logUserAction(req.user.id, `Étape de commande renommée « ${name} ».`, req.params.shopId);
     res.json(result.rows[0]);
@@ -698,8 +703,13 @@ router.post("/shops/:shopId/orders/:orderId/progress", async (req, res) => {
   if (!asPositiveId(req.params.orderId)) return res.status(400).json({ error: "Identifiant de commande invalide." });
   const bucket = String(req.body?.bucket || "");
   const stageId = req.body?.stepId == null || req.body.stepId === "" ? null : Number(req.body.stepId);
-  if (!["new", "problems", "custom"].includes(bucket) || bucket === "custom" && !asPositiveId(stageId) || bucket !== "custom" && stageId !== null) return res.status(400).json({ error: "Étape de progression invalide." });
+  if (!["new", "problems", "custom", "completed"].includes(bucket) || bucket === "custom" && !asPositiveId(stageId) || bucket !== "custom" && stageId !== null) return res.status(400).json({ error: "Étape de progression invalide." });
   try {
+    if (bucket === "completed") {
+      const order = await pool.query("SELECT status FROM orders WHERE id=$1 AND shop_id=$2", [req.params.orderId,req.params.shopId]);
+      if (!order.rowCount) return res.status(404).json({ error: "Commande introuvable." });
+      if (order.rows[0].status !== "cancelled") return res.status(409).json({ error: "Seules les commandes annulées par Etsy peuvent être déplacées vers Terminées sans suivi." });
+    }
     if (bucket === "custom") {
       const step = await pool.query("SELECT id FROM order_progress_steps WHERE id=$1 AND shop_id=$2", [stageId,req.params.shopId]);
       if (!step.rowCount) return res.status(404).json({ error: "Étape introuvable pour cette boutique." });

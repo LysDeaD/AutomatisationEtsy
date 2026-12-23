@@ -653,8 +653,8 @@ export async function processEtsyWebhook(payload) {
        ON CONFLICT(shop_id,external_order_id) DO UPDATE SET
          status=CASE WHEN orders.status='cancelled' OR (orders.status='delivered' AND EXCLUDED.status IN ('received','shipped'))
            OR (orders.status='shipped' AND EXCLUDED.status='received') THEN orders.status ELSE EXCLUDED.status END,
-         progress_bucket=CASE WHEN EXCLUDED.status='cancelled' THEN 'problems' ELSE orders.progress_bucket END,
-         progress_step_id=CASE WHEN EXCLUDED.status='cancelled' THEN NULL ELSE orders.progress_step_id END,
+         progress_bucket=CASE WHEN EXCLUDED.status='cancelled' AND orders.status<>'cancelled' THEN 'problems' ELSE orders.progress_bucket END,
+         progress_step_id=CASE WHEN EXCLUDED.status='cancelled' AND orders.status<>'cancelled' THEN NULL ELSE orders.progress_step_id END,
          updated_at=NOW() RETURNING status`, [shopId, receiptMatch[1], status]
     );
     const orderAction = ({"order.paid":"paiement reçu", "order.shipped":"expédiée", "order.delivered":"livrée", "order.canceled":"annulée"})[eventType];
@@ -940,9 +940,12 @@ export async function syncShopReceipts(shopId) {
          status = CASE WHEN EXCLUDED.status = 'cancelled' THEN 'cancelled'
                          WHEN orders.status = 'supplier_paid' AND EXCLUDED.status = 'received' THEN orders.status
                          ELSE EXCLUDED.status END,
-           progress_bucket = CASE WHEN EXCLUDED.status = 'cancelled' THEN 'problems'
-                                  WHEN orders.status = 'cancelled' THEN 'new' ELSE orders.progress_bucket END,
-           progress_step_id = CASE WHEN EXCLUDED.status = 'cancelled' OR orders.status = 'cancelled' THEN NULL ELSE orders.progress_step_id END,
+           progress_bucket = CASE WHEN EXCLUDED.status = 'cancelled' AND orders.status <> 'cancelled' THEN 'problems'
+                                  WHEN orders.status = 'cancelled' AND EXCLUDED.status <> 'cancelled' THEN 'new'
+                                  ELSE orders.progress_bucket END,
+           progress_step_id = CASE WHEN (EXCLUDED.status = 'cancelled' AND orders.status <> 'cancelled')
+                                      OR (orders.status = 'cancelled' AND EXCLUDED.status <> 'cancelled')
+                                   THEN NULL ELSE orders.progress_step_id END,
            sale_amount = EXCLUDED.sale_amount, updated_at = NOW()
          RETURNING id`,
         [shopId, String(receiptId), customer, status, total, purchaseDate]
