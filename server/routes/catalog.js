@@ -488,7 +488,7 @@ router.get("/shops/:shopId/orders", async (req, res) => {
               COALESCE(o.customer_label, 'Client Etsy') AS client,
               CASE o.status WHEN 'received' THEN 'Commande client reçue' WHEN 'supplier_paid' THEN 'Commandée fournisseur'
                 WHEN 'shipped' THEN 'Expédiée' WHEN 'delivered' THEN 'Livrée' WHEN 'cancelled' THEN 'Annulée' ELSE o.status END AS statut,
-              o.sale_amount, o.supplier_order_reference, o.carrier_name, o.tracking_code, o.shipped_at, o.created_at
+              o.sale_amount, o.supplier_order_reference, o.carrier_name, o.tracking_code, o.shipped_at, o.purchase_date, o.created_at
        FROM orders o LEFT JOIN etsy_order_lines l ON l.order_id=o.id
        LEFT JOIN products p ON p.shop_id=o.shop_id AND p.etsy_listing_id=l.listing_id
        WHERE o.shop_id=$1 GROUP BY o.id ORDER BY o.created_at DESC,o.id DESC`, [req.params.shopId]

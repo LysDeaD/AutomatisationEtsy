@@ -673,17 +673,22 @@ export async function syncShopReceipts(shopId) {
       const status = receiptStatus(receipt, deliveredReceiptIds.has(String(receiptId)));
       const customer = String(receipt.name || "Client Etsy").slice(0, 160);
       const total = listingPrice(receipt.grandtotal);
+      const timestamp = Number(receipt.create_timestamp);
+      const purchaseDate = receipt.create_timestamp != null && Number.isFinite(timestamp)
+        ? new Date(timestamp * 1000).toISOString()
+        : null;
       const savedOrder = await client.query(
-        `INSERT INTO orders (shop_id, external_order_id, customer_label, status, sale_amount)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO orders (shop_id, external_order_id, customer_label, status, sale_amount, purchase_date)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (shop_id, external_order_id)
          DO UPDATE SET customer_label = EXCLUDED.customer_label,
+           purchase_date = COALESCE(EXCLUDED.purchase_date, orders.purchase_date),
            status = CASE WHEN EXCLUDED.status = 'cancelled' THEN 'cancelled'
                          WHEN orders.status = 'supplier_paid' AND EXCLUDED.status = 'received' THEN orders.status
                          ELSE EXCLUDED.status END,
            sale_amount = EXCLUDED.sale_amount, updated_at = NOW()
          RETURNING id`,
-        [shopId, String(receiptId), customer, status, total]
+        [shopId, String(receiptId), customer, status, total, purchaseDate]
       );
       for (const transaction of Array.isArray(receipt.transactions) ? receipt.transactions : []) {
         if (transaction.transaction_id == null || transaction.listing_id == null) continue;
