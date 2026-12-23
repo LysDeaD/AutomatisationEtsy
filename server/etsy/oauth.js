@@ -781,19 +781,30 @@ export async function getEtsyShopFinances(shopId, minCreated, maxCreated) {
   const etsyShopId = connection.rows[0].external_shop_id;
   const readPages = async path => {
     const results = [];
-    let offset = 0;
-    let count = null;
-    while (offset < 12_000) {
-      const url = new URL(`${API_BASE}${path}`);
-      url.search = new URLSearchParams({ min_created: String(minCreated), max_created: String(maxCreated), limit: "100", offset: String(offset) }).toString();
-      const page = await etsyFetch(url.toString(), token);
-      const items = Array.isArray(page.results) ? page.results : [];
-      count = Number.isFinite(Number(page.count)) ? Number(page.count) : count;
-      results.push(...items);
-      if (items.length < 100 || count !== null && results.length >= count) break;
-      offset += items.length;
+    let count = 0;
+    let truncated = false;
+    for (let windowStart = minCreated; windowStart <= maxCreated; ) {
+      const windowEnd = Math.min(maxCreated, windowStart + 2_678_400);
+      let offset = 0;
+      let windowCount = null;
+      let windowResults = 0;
+      while (offset < 12_000) {
+        const url = new URL(`${API_BASE}${path}`);
+        url.search = new URLSearchParams({ min_created: String(windowStart), max_created: String(windowEnd), limit: "100", offset: String(offset) }).toString();
+        const page = await etsyFetch(url.toString(), token);
+        const items = Array.isArray(page.results) ? page.results : [];
+        windowCount = Number.isFinite(Number(page.count)) ? Number(page.count) : windowCount;
+        count += windowCount === null ? 0 : offset === 0 ? windowCount : 0;
+        results.push(...items);
+        windowResults += items.length;
+        if (items.length < 100 || windowCount !== null && windowResults >= windowCount) break;
+        offset += items.length;
+      }
+      if (offset >= 12_000 && (windowCount === null || windowResults < windowCount)) truncated = true;
+      if (windowEnd >= maxCreated) break;
+      windowStart = windowEnd + 1;
     }
-    return { results, count, truncated: count !== null && results.length < count };
+    return { results, count, truncated };
   };
   const ledger = await readPages(`/application/shops/${etsyShopId}/payment-account/ledger-entries`);
   const allEntryIds = [...new Set([...ledger.results].sort((a, b) => Number(b.sequence_number || 0) - Number(a.sequence_number || 0)).map(entry => entry.entry_id).filter(id => id !== null && id !== undefined))];
