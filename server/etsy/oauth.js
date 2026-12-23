@@ -276,10 +276,12 @@ export async function getEtsyListingOptions(shopId) {
   if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
   const token = await validAccessToken(shopId);
   const etsyShopId = connection.rows[0].external_shop_id;
-  const [shipping, readiness, taxonomy] = await Promise.all([
+  const [shipping, readiness, taxonomy, sections, returnPolicies] = await Promise.all([
     etsyFetch(`${API_BASE}/application/shops/${etsyShopId}/shipping-profiles?limit=100`, token),
     etsyFetch(`${API_BASE}/application/shops/${etsyShopId}/readiness-state-definitions?limit=100`, token),
     etsyFetch(`${API_BASE}/application/seller-taxonomy/nodes`, token),
+    etsyFetch(`${API_BASE}/application/shops/${etsyShopId}/sections`, token),
+    etsyFetch(`${API_BASE}/application/shops/${etsyShopId}/policies/return`, token),
   ]);
   const categories = [];
   const visit = (nodes, parents = []) => {
@@ -295,8 +297,25 @@ export async function getEtsyListingOptions(shopId) {
   return {
     shippingProfiles: (shipping.results || []).filter(item => !item.is_deleted).map(item => ({ id: String(item.shipping_profile_id), name: String(item.title || `Profil ${item.shipping_profile_id}`) })),
     readinessProfiles: (readiness.results || []).map(item => ({ id: String(item.readiness_state_id), name: `${item.readiness_state === "ready_to_ship" ? "Prêt à expédier" : "Fabriqué sur commande"} · ${item.min_processing_days ?? item.min_processing_time ?? "?"}-${item.max_processing_days ?? item.max_processing_time ?? "?"} jours` })),
+    sections: (sections.results || []).map(item => ({ id: String(item.shop_section_id), name: String(item.title || `Section ${item.shop_section_id}`) })),
+    returnPolicies: (returnPolicies.results || []).map(item => ({ id: String(item.return_policy_id), name: `${item.accepts_returns ? "Retours acceptés" : "Pas de retour"} · ${item.accepts_exchanges ? "échanges acceptés" : "pas d’échange"}${item.return_deadline ? ` · ${item.return_deadline} jours` : ""}` })),
     categories,
   };
+}
+
+export async function getEtsyVariationProperties(shopId, taxonomyId) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  const token = await validAccessToken(shopId);
+  const properties = await etsyFetch(`${API_BASE}/application/seller-taxonomy/nodes/${taxonomyId}/properties?supports_variations=true`, token);
+  return (properties.results || []).filter(item => item.supports_variations && Array.isArray(item.possible_values) && item.possible_values.length)
+    .map(item => ({
+      id: String(item.property_id), name: String(item.name), scaleId: item.scale_id == null ? null : Number(item.scale_id),
+      possibleValues: item.possible_values.map(String), possibleValueIds: Array.isArray(item.possible_values_ids) ? item.possible_values_ids.map(Number) : [],
+    }));
 }
 
 export async function createEtsyDraftListing(shopId, input) {
@@ -314,6 +333,11 @@ export async function createEtsyDraftListing(shopId, input) {
     price: String(input.price),
     who_made: input.whoMade,
     when_made: input.whenMade,
+    is_supply: String(Boolean(input.isSupply)),
+    should_auto_renew: String(Boolean(input.shouldAutoRenew)),
+    ...(input.sectionId ? { shop_section_id: String(input.sectionId) } : {}),
+    ...(input.returnPolicyId ? { return_policy_id: String(input.returnPolicyId) } : {}),
+    ...(input.tags?.length ? { tags: input.tags.join(",") } : {}),
     taxonomy_id: String(input.taxonomyId),
     shipping_profile_id: String(input.shippingProfileId),
     readiness_state_id: String(input.readinessStateId),
@@ -322,6 +346,40 @@ export async function createEtsyDraftListing(shopId, input) {
   const listingId = result.listing_id;
   if (!listingId) throw new Error("Etsy a répondu sans identifiant d’annonce.");
   return { listingId: String(listingId), listingUrl: `https://www.etsy.com/listing/${listingId}`, state: String(result.state || "draft") };
+}
+
+export async function setEtsyDraftInventory(shopId, listingId, input) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id,c.scopes FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  if (!connection.rows[0].scopes.includes("listings_w")) throw new Error("Autorise listings_w en reconnectant Etsy pour ajouter les variations.");
+  const token = await validAccessToken(shopId);
+  const definitions = (input.variations || []).slice(0, 3);
+  if (!definitions.length) return { variations: 0 };
+  const propertyIds = [513, 514, 516];
+  const activePropertyIds = definitions.map((definition, index) => Number(definition.propertyId) || propertyIds[index]);
+  const products = input.combinations.map(combo => ({
+    sku: String(combo.sku || ""),
+    offerings: [{ price: Number(combo.price), quantity: Number(combo.quantity), is_enabled: true, readiness_state_id: Number(input.readinessStateId) }],
+    property_values: definitions.map((definition, index) => ({
+      property_id: Number(definition.propertyId) || propertyIds[index], property_name: definition.name,
+      scale_id: definition.scaleId ?? null,
+      value_ids: definition.valueIds?.[String(combo.values[index])] ? [Number(definition.valueIds[String(combo.values[index])])] : [],
+      values: [String(combo.values[index])],
+    })),
+  }));
+  const body = {
+    products,
+    price_on_property: input.priceVaries ? activePropertyIds : [],
+    quantity_on_property: input.quantityVaries ? activePropertyIds : [],
+    sku_on_property: [], readiness_state_on_property: [],
+  };
+  await etsyFetch(`${API_BASE}/application/listings/${listingId}/inventory?max_variations_supported=3`, token, { method: "PUT", body, contentType: "application/json" });
+  const total = products.reduce((sum, product) => sum + product.offerings[0].quantity, 0);
+  await pool.query("UPDATE products SET etsy_quantity=$1,etsy_out_of_stock=($1=0),updated_at=NOW() WHERE shop_id=$2 AND etsy_listing_id=$3", [total, shopId, listingId]);
+  return { variations: products.length, quantity: total };
 }
 
 export async function uploadEtsyListingImage(shopId, listingId, imageBytes, mimeType, fileName) {
