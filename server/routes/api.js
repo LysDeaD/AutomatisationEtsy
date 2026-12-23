@@ -157,7 +157,7 @@ router.get("/alerts/discord", async (req, res) => {
   try {
     const config = await getDiscordAlertConfig(req.user.id);
     const settings = config || normalizeDiscordAlertSettings();
-    res.json({ configured: Boolean(config), enabled: Boolean(settings.enabled), events: settings.events, mentionUsers: settings.mentionUsers, mentionRole: settings.mentionRole, eventMentions: settings.eventMentions });
+    res.json({ configured: Boolean(config), enabled: Boolean(settings.enabled), events: settings.events, mentionUsers: settings.mentionUsers, mentionRole: settings.mentionRole, mentionUsersEnabled: settings.mentionUsersEnabled, mentionRoleEnabled: settings.mentionRoleEnabled, eventMentions: settings.eventMentions });
   } catch (error) {
     console.error("Discord alert settings read failed:", error.message);
     res.status(500).json({ error: "Impossible de lire la configuration Discord." });
