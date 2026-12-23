@@ -156,7 +156,8 @@ router.delete("/integrations/aliexpress", async (req,res)=>{try{await pool.query
 router.get("/alerts/discord", async (req, res) => {
   try {
     const config = await getDiscordAlertConfig(req.user.id);
-    res.json({ configured: Boolean(config), enabled: Boolean(config?.enabled), events: config?.events || normalizeDiscordAlertSettings().events });
+    const settings = config || normalizeDiscordAlertSettings();
+    res.json({ configured: Boolean(config), enabled: Boolean(settings.enabled), events: settings.events, mentionUsers: settings.mentionUsers, mentionRole: settings.mentionRole, eventMentions: settings.eventMentions });
   } catch (error) {
     console.error("Discord alert settings read failed:", error.message);
     res.status(500).json({ error: "Impossible de lire la configuration Discord." });
@@ -166,6 +167,11 @@ router.put("/alerts/discord", async (req, res) => {
   const webhookUrl = typeof req.body?.webhookUrl === "string" ? req.body.webhookUrl.trim() : "";
   const parsedUrl = webhookUrl ? parseDiscordWebhookUrl(webhookUrl) : null;
   if (webhookUrl && !parsedUrl) return res.status(400).json({ error: "Utilise l’URL HTTPS complète d’un webhook Discord." });
+  const mentionUsers = Array.isArray(req.body?.mentionUsers) ? req.body.mentionUsers.map(value => String(value || "").trim()).filter(Boolean) : [];
+  const mentionRole = String(req.body?.mentionRole || "").trim();
+  if (mentionUsers.length > 3 || mentionUsers.some(value => !/^\d{17,20}$/.test(value)) || (mentionRole && !/^\d{17,20}$/.test(mentionRole))) {
+    return res.status(400).json({ error: "Saisis au maximum 3 IDs utilisateur et 1 ID de rôle valides (17 à 20 chiffres)." });
+  }
   try {
     const settings = await saveDiscordAlertConfig(req.user.id, webhookUrl, req.body || {});
     await logUserAction(req.user.id, `Configuration des alertes Discord ${settings.enabled ? "activée" : "désactivée"}.`);
