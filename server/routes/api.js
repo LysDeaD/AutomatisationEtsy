@@ -196,6 +196,11 @@ router.delete("/alerts/discord", async (req, res) => {
 });
 router.post("/alerts/discord/test", async (req, res) => {
   const rawUrl = typeof req.body?.webhookUrl === "string" ? req.body.webhookUrl.trim() : "";
+  const mentionUsers = Array.isArray(req.body?.mentionUsers) ? req.body.mentionUsers.map(value => String(value || "").trim()).filter(Boolean) : [];
+  const mentionRole = String(req.body?.mentionRole || "").trim();
+  if (mentionUsers.length > 3 || mentionUsers.some(value => !/^\d{17,20}$/.test(value)) || (mentionRole && !/^\d{17,20}$/.test(mentionRole))) {
+    return res.status(400).json({ error: "Les IDs de mention doivent contenir entre 17 et 20 chiffres, avec 3 utilisateurs maximum." });
+  }
   let webhook = rawUrl ? parseDiscordWebhookUrl(rawUrl) : null;
   if (rawUrl && !webhook) return res.status(400).json({ error: "Utilise l’URL complète d’un webhook Discord (discord.com/api/webhooks/…)." });
   if (!webhook) {
@@ -209,7 +214,10 @@ router.post("/alerts/discord/test", async (req, res) => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        allowed_mentions: { parse: [] },
+        ...(mentionUsers.length || mentionRole ? {
+          content: [...mentionUsers.map(id => `<@${id}>`), ...(mentionRole ? [`<@&${mentionRole}>`] : [])].join(" "),
+          allowed_mentions: { parse: [], users: mentionUsers, roles: mentionRole ? [mentionRole] : [] }
+        } : { allowed_mentions: { parse: [] } }),
         embeds: [{
           title: "Webhook Discord opérationnel",
           description: "La connexion entre Automatisation Etsy et ce salon Discord fonctionne.",

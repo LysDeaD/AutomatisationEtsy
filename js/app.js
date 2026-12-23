@@ -538,9 +538,13 @@ if(a==='deleteDiscordAlerts'){
   b.disabled=true;try{const response=await fetch('/api/alerts/discord',{method:'DELETE'}),result=await response.json();if(!response.ok)throw Error(result.error||'Suppression impossible.');hooks.Discord='';discordAlertState={loaded:true,loading:false,configured:false,enabled:false,events:{}};draw()}catch(error){alert(error.message);b.disabled=false}return;
 }
 if(a=='test'){
-  const status=$('alertTestStatus'),webhookUrl=document.querySelector('[data-hook="Discord"]')?.value.trim();
+  const status=$('alertTestStatus'),webhookUrl=document.querySelector('[data-hook="Discord"]')?.value.trim(),form=$('discordAlertForm'),alertKeys=['orders','stock','listings','shipments','errors'];
+  const mentionUsersEnabled=form?.elements.mentionUsersEnabled.checked&&alertKeys.some(key=>form.elements[`mentionUsers_${key}`].checked);
+  const mentionRoleEnabled=form?.elements.mentionRoleEnabled.checked&&alertKeys.some(key=>form.elements[`mentionRole_${key}`].checked);
+  const mentionUsers=mentionUsersEnabled?[1,2,3].map(index=>form.elements[`mentionUser${index}`].value.trim()).filter(Boolean):[];
+  const mentionRole=mentionRoleEnabled?form.elements.mentionRole.value.trim():'';
   b.disabled=true;b.textContent='Envoi…';status.textContent='Envoi du message de test à Discord…';
-  try{const response=await fetch('/api/alerts/discord/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({webhookUrl})});const result=await response.json();if(!response.ok)throw Error(result.error||'Discord n’a pas accepté le message.');status.textContent=result.messageId?'Discord a confirmé la publication de l’embed dans le salon du webhook.':'Test envoyé à Discord. Vérifie le salon associé au webhook.';log('Webhook Discord testé avec succès')}
+  try{const response=await fetch('/api/alerts/discord/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({webhookUrl,mentionUsers,mentionRole})});const result=await response.json();if(!response.ok)throw Error(result.error||'Discord n’a pas accepté le message.');status.textContent=result.messageId?'Discord a confirmé la publication de l’embed dans le salon du webhook.':'Test envoyé à Discord. Vérifie le salon associé au webhook.';log('Webhook Discord testé avec succès')}
   catch(error){status.textContent=error.message}
   finally{b.disabled=false;b.textContent='Envoyer un test Discord'}
   return;
