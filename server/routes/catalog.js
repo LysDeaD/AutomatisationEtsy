@@ -3,7 +3,7 @@ import Busboy from "busboy";
 import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
 import { decryptSecret } from "../secrets.js";
-import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingDetails, getEtsyListingOptions, getEtsyVariationProperties, createEtsyDraftListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
+import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingDetails, getEtsyShopFinances, getEtsyListingOptions, getEtsyVariationProperties, createEtsyDraftListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
 import { requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
 
@@ -278,6 +278,23 @@ router.get("/shops/:shopId/products/:productId/etsy-details", requireApiActive, 
   } catch (error) {
     console.error("Etsy listing details read failed:", error.message);
     res.status(502).json({ error: error.message || "Impossible de récupérer les détails de cette annonce Etsy." });
+  }
+});
+
+router.get("/shops/:shopId/etsy-finances", requireApiActive, async (req, res) => {
+  if (!asPositiveId(req.params.shopId)) return res.status(400).json({ error: "Identifiant de boutique invalide." });
+  const now = Math.floor(Date.now() / 1000);
+  const minCreated = Number(req.query.min_created ?? now - 365 * 24 * 60 * 60);
+  const maxCreated = Number(req.query.max_created ?? now);
+  if (!Number.isSafeInteger(minCreated) || !Number.isSafeInteger(maxCreated) || minCreated < 0 || maxCreated < minCreated || maxCreated > now + 60) {
+    return res.status(400).json({ error: "Période financière invalide." });
+  }
+  try {
+    res.json(await getEtsyShopFinances(req.params.shopId, minCreated, maxCreated));
+  } catch (error) {
+    console.error("Etsy finance read failed:", error.message);
+    const status = error.message.includes("Reconnecte Etsy") ? 403 : 502;
+    res.status(status).json({ error: error.message || "Lecture des finances Etsy impossible." });
   }
 });
 

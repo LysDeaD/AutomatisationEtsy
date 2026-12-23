@@ -767,6 +767,50 @@ export async function createReceiptShipment(shopId, receiptId, carrierName, trac
   return etsyFetch(url, token, { method: "POST", body });
 }
 
+export async function getEtsyShopFinances(shopId, minCreated, maxCreated) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id, c.scopes FROM shops s
+     JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  if (!connection.rows[0].scopes.includes("transactions_r")) {
+    throw new Error("Reconnecte Etsy en autorisant la lecture des transactions (transactions_r).");
+  }
+  const token = await validAccessToken(shopId);
+  const etsyShopId = connection.rows[0].external_shop_id;
+  const readPages = async path => {
+    const results = [];
+    let offset = 0;
+    let count = null;
+    while (offset < 12_000) {
+      const url = new URL(`${API_BASE}${path}`);
+      url.search = new URLSearchParams({ min_created: String(minCreated), max_created: String(maxCreated), limit: "100", offset: String(offset) }).toString();
+      const page = await etsyFetch(url.toString(), token);
+      const items = Array.isArray(page.results) ? page.results : [];
+      count = Number.isFinite(Number(page.count)) ? Number(page.count) : count;
+      results.push(...items);
+      if (items.length < 100 || count !== null && results.length >= count) break;
+      offset += items.length;
+    }
+    return { results, count, truncated: count !== null && results.length < count };
+  };
+  const [ledger, payments] = await Promise.all([
+    readPages(`/application/shops/${etsyShopId}/payment-account/ledger-entries`),
+    readPages(`/application/shops/${etsyShopId}/payments`),
+  ]);
+  const allEntryIds = [...new Set([...ledger.results].sort((a, b) => Number(b.sequence_number || 0) - Number(a.sequence_number || 0)).map(entry => entry.entry_id).filter(id => id !== null && id !== undefined))];
+  const entryIds = allEntryIds.slice(0, 500);
+  const relatedPayments = [];
+  for (let index = 0; index < entryIds.length; index += 100) {
+    const url = new URL(`${API_BASE}/application/shops/${etsyShopId}/payment-account/ledger-entries/payments`);
+    url.searchParams.set("ledger_entry_ids", entryIds.slice(index, index + 100).join(","));
+    const page = await etsyFetch(url.toString(), token);
+    relatedPayments.push(...(Array.isArray(page.results) ? page.results : []));
+  }
+  return { ledger, payments, relatedPayments, relatedTruncated: allEntryIds.length > entryIds.length, minCreated, maxCreated };
+}
+
 export async function syncAllConnectedReceipts(ownerId) {
   const result = await pool.query("SELECT c.shop_id FROM etsy_connections c JOIN shops s ON s.id=c.shop_id WHERE s.owner_user_id=$1 ORDER BY c.shop_id", [ownerId]);
   const synced = [];
