@@ -86,25 +86,29 @@ ${cpSection('cp-extras','Pour aller plus loin','Tout est facultatif dans cette p
 
 V.productDetail=['Fiche produit Etsy',()=>{
   const p=D.prod.find(product=>Number(product.id)===Number(selectedProductId));
-  if(!p)return `<div class="product-detail-empty">${sec('Produit indisponible',0,B('Retour aux produits','go','products'))}<p class="note">Cette fiche n’est plus disponible dans la boutique sélectionnée. Recharge la liste des produits pour actualiser les données.</p></div>`;
-  const listingTone=({'active':'ok','draft':'warn','deactivated':'warn','expired':'bad','deleted':'bad'})[p.listingState]||'neutral';
-  const statusLabel=({'active':'En ligne','draft':'Brouillon','deactivated':'Désactivée','expired':'Expirée','deleted':'Supprimée'})[p.listingState]||'État inconnu';
-  const stockLabel=p.quantity===null?'—':p.quantity;
-  const stockTone=p.outOfStock===null?'neutral':p.outOfStock?'bad':'ok';
-  const stockState=p.outOfStock===null?'Non fourni':p.outOfStock?'Épuisé':'En stock';
-  return `<div class="product-detail-page">
-    <div class="product-detail-toolbar"><button class="btn product-back-button" data-a="go" data-id="products" type="button">← Tous les produits</button><span>FICHE PRODUIT ETSY</span></div>
-    <section class="product-overview-card">
-      <div class="product-detail-photo">${p.imageUrl?`<img src="${esc(p.imageUrl)}" alt="Photo principale de ${esc(p.nom)}">`:`<div class="product-photo-placeholder" aria-label="Aucune photo Etsy disponible">${esc(String(p.nom||'').slice(0,1).toUpperCase()||'E')}</div>`}</div>
-      <div class="product-overview-copy"><div class="product-detail-badges">${badge(statusLabel,listingTone)}${badge(stockState,stockTone)}</div><h2>${esc(p.nom)}</h2><p class="product-overview-caption">Informations synchronisées depuis ta boutique Etsy.</p><div class="product-overview-price"><span>Prix de vente</span><strong>${eur(p.v)}</strong></div>${p.etsyUrl?`<a class="btn primary product-open-listing" href="${esc(p.etsyUrl)}" target="_blank" rel="noopener noreferrer">Ouvrir l’annonce Etsy ↗</a>`:''}</div>
+  const back=`<button class="pd-back" data-a="go" data-id="products" type="button">← Tous les produits</button>`;
+  if(!p)return `<div class="pd">${back}<div class="pd-card pd-missing"><h2>Produit indisponible</h2><p>Cette fiche n’est plus dans la boutique sélectionnée. Recharge la liste des produits pour actualiser les données.</p></div></div>`;
+  const [statusLabel,statusTone]=({active:['En ligne','ok'],draft:['Brouillon','warn'],deactivated:['Désactivée','warn'],expired:['Expirée','bad'],deleted:['Supprimée','bad']})[p.listingState]||['État inconnu','neutral'];
+  const number=value=>value===null||value===undefined?'—':Number(value).toLocaleString('fr-FR');
+  const editing=stockEditorProductId===p.id;
+  return `<div class="pd">
+    ${back}
+    <section class="pd-card pd-overview">
+      <div class="pd-photo">${p.imageUrl?`<img src="${esc(p.imageUrl)}" alt="Photo principale de ${esc(p.nom)}">`:'<span>Aucune photo sur Etsy</span>'}</div>
+      <div class="pd-info">
+        <div class="pd-badges">${badge(statusLabel,statusTone)}${p.outOfStock?badge('Épuisé','bad'):''}</div>
+        <h2>${esc(p.nom)}</h2>
+        <div class="pd-buy"><p class="pd-price">${eur(p.v)}</p>${p.etsyUrl?`<a class="btn primary" href="${esc(p.etsyUrl)}" target="_blank" rel="noopener noreferrer">Voir l’annonce sur Etsy ↗</a>`:''}</div>
+        <dl class="pd-facts">
+          <div><dt>Unités vendues</dt><dd>${number(Number(p.ventes)||0)}</dd></div>
+          <div><dt>Vues de l’annonce</dt><dd>${number(p.vues)}</dd></div>
+          <div><dt>Stock${p.etsyListingId?'<small>Toutes variantes actives</small>':''}</dt><dd>${number(p.quantity)}${p.etsyListingId&&!editing?`<button class="btn small" data-a="editEtsyStock" data-id="${p.id}" type="button" ${paused?'disabled':''}>Modifier</button>`:''}</dd></div>
+        </dl>
+        ${p.etsyListingId&&editing?`<div class="pd-stock-editor"><label for="etsyRestockQuantity">Quantité à appliquer à chaque variante active</label><div><input id="etsyRestockQuantity" class="input-mini" type="number" min="1" max="100000" step="1" placeholder="Ex. 5"><button class="btn primary" data-a="restockEtsy" data-id="${p.id}" type="button" ${paused?'disabled':''}>Enregistrer</button><button class="btn" data-a="cancelEtsyStock" type="button">Annuler</button></div><p id="etsyRestockStatus" class="note" role="status">${esc(stockEditMessage)}</p></div>`:''}
+      </div>
     </section>
-    <section class="product-metrics-grid" aria-label="Indicateurs du produit">
-      <article class="product-metric-card"><span class="product-metric-label">Unités vendues</span><strong>${Number(p.ventes)||0}</strong><span class="product-metric-foot">Total synchronisé</span></article>
-      <article class="product-metric-card"><span class="product-metric-label">Vues de l’annonce</span><strong>${p.vues===null||p.vues===undefined?'—':Number(p.vues).toLocaleString('fr-FR')}</strong><span class="product-metric-foot">Total Etsy disponible</span></article>
-      <article class="product-metric-card product-stock-card"><span class="product-metric-label">Stock disponible</span><div class="product-stock-value"><strong>${stockLabel}</strong>${p.etsyListingId?`<button class="btn small" data-a="editEtsyStock" data-id="${p.id}" ${paused?'disabled':''}>Modifier</button>`:''}</div>${p.etsyListingId?`<span class="product-metric-foot">Quantité totale des variantes actives</span>${stockEditorProductId===p.id?`<div class="stock-editor product-stock-editor"><label>Quantité à appliquer à chaque variante active<input id="etsyRestockQuantity" class="input-mini" type="number" min="1" max="100000" step="1" placeholder="Ex. 5"></label><div class="product-stock-actions"><button class="btn primary small" data-a="restockEtsy" data-id="${p.id}" ${paused?'disabled':''}>Enregistrer</button><button class="btn small" data-a="cancelEtsyStock">Annuler</button></div><p id="etsyRestockStatus" class="note" role="status">${esc(stockEditMessage)}</p></div>`:''}`:''}</article>
-    </section>
+    ${p.etsyListingId&&p.listingState!=='active'?`<section class="pd-card pd-publish"><div><h3>Mettre en ligne sur Etsy</h3><p>Envoie une photo principale, puis publie l’annonce. Etsy peut facturer des frais de mise en ligne.</p></div><div><label for="etsyListingImage">Photo principale (JPG, PNG ou GIF, 6 Mo maximum)</label><input id="etsyListingImage" class="input-mini" type="file" accept="image/jpeg,image/png,image/gif"><div class="pd-actions"><button class="btn" data-a="uploadEtsyImage" data-id="${p.id}" type="button" ${paused?'disabled':''}>Envoyer la photo</button><button class="btn primary" data-a="publishEtsyListing" data-id="${p.id}" type="button" ${paused||!p.imageUrl?'disabled':''}>Publier sur Etsy</button></div><p id="etsyListingActionStatus" class="note" role="status">${esc(listingActionMessage||(!p.imageUrl?'Une photo envoyée à Etsy est nécessaire avant publication.':''))}</p></div></section>`:listingActionMessage?`<p class="note" role="status">${esc(listingActionMessage)}</p>`:''}
     ${buyerPricesPanel(p)}
-    ${p.etsyListingId&&p.listingState!=='active'?`<section class="product-publish-card"><div><span class="product-publish-eyebrow">PRÊT À VENDRE</span><h3>Publier cette annonce</h3><p>Ajoute une photo principale, puis envoie le brouillon en ligne. Etsy peut facturer des frais de mise en ligne.</p></div><div class="product-publish-actions"><label>Photo principale<input id="etsyListingImage" class="input-mini" type="file" accept="image/jpeg,image/png,image/gif"></label><div><button class="btn small" data-a="uploadEtsyImage" data-id="${p.id}" ${paused?'disabled':''}>Envoyer la photo</button><button class="btn primary small" data-a="publishEtsyListing" data-id="${p.id}" ${paused||!p.imageUrl?'disabled':''}>Publier sur Etsy</button></div><p id="etsyListingActionStatus" class="note" role="status">${esc(listingActionMessage||(!p.imageUrl?'Une photo envoyée à Etsy est nécessaire avant publication.':''))}</p></div></section>`:''}
   </div>`;
 }];
 
@@ -124,8 +128,8 @@ const glossary={
 const term=(label,desc)=>`<span class="tip" title="${esc(desc||glossary[label]||'Terme métier : voir la rubrique Vocabulaire.')}">${label}</span>`;
 const goto=(v)=>{view=v;draw();window.scrollTo({top:0,behavior:'smooth'})};
 const external=(url,label)=>`<a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>`;
-const etsyPageTargets={overview:['https://www.etsy.com/your/shops/me/dashboard','Ouvrir le tableau de bord Etsy'],orders:['https://www.etsy.com/your/orders/sold','Ouvrir les commandes Etsy'],products:['https://www.etsy.com/your/shops/me/tools/listings','Ouvrir les annonces Etsy'],finance:['https://www.etsy.com/your/shops/me/finances/payment-account','Ouvrir les finances Etsy'],analytics:['https://www.etsy.com/your/shops/me/stats','Ouvrir les statistiques Etsy'],createProduct:['https://www.etsy.com/your/shops/me/tools/listings','Ouvrir les annonces Etsy'],productDetail:['https://www.etsy.com/your/shops/me/tools/listings','Ouvrir les annonces Etsy'],addproduct:['https://www.etsy.com/search','Rechercher sur Etsy']};
-function etsyPageShortcut(page){const target=etsyPageTargets[page];if(!target)return'';let [href,label]=target;if(page==='productDetail'){const p=D.prod.find(item=>Number(item.id)===Number(selectedProductId));try{const u=new URL(p?.etsyUrl||'');if(u.protocol==='https:'&&(u.hostname==='etsy.com'||u.hostname.endsWith('.etsy.com')))href=u.href}catch{}}return '<div class="etsy-shortcut-bar"><a class="btn primary" href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+' ↗</a></div>'}
+const etsyPageTargets={overview:['https://www.etsy.com/your/shops/me/dashboard','Ouvrir le tableau de bord Etsy'],orders:['https://www.etsy.com/your/orders/sold','Ouvrir les commandes Etsy'],products:['https://www.etsy.com/your/shops/me/tools/listings','Ouvrir les annonces Etsy'],finance:['https://www.etsy.com/your/shops/me/finances/payment-account','Ouvrir les finances Etsy'],analytics:['https://www.etsy.com/your/shops/me/stats','Ouvrir les statistiques Etsy'],createProduct:['https://www.etsy.com/your/shops/me/tools/listings','Ouvrir les annonces Etsy'],addproduct:['https://www.etsy.com/search','Rechercher sur Etsy']};
+function etsyPageShortcut(page){const target=etsyPageTargets[page];if(!target||page==='productDetail')return'';const [href,label]=target;return '<div class="etsy-shortcut-bar"><a class="btn primary" href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+' ↗</a></div>'}
 function storeSwitch(){const sel=$('storeSelect');if(sel)sel.value=currentStore}
 function conversion(p){const visits=+(p.visites||Math.max(100,p.ventes*24));return visits?100*p.ventes/visits:0}
 const oldChart=chart;
