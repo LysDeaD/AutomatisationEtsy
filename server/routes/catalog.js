@@ -750,11 +750,20 @@ router.get("/shops/:shopId/orders", async (req, res) => {
               CASE o.status WHEN 'received' THEN 'Commande client reçue' WHEN 'supplier_paid' THEN 'Commandée fournisseur'
                 WHEN 'shipped' THEN 'Expédiée' WHEN 'delivered' THEN 'Livrée' WHEN 'cancelled' THEN 'Annulée' ELSE o.status END AS statut,
               o.sale_amount, o.supplier_order_reference, o.carrier_name, o.tracking_code, o.shipped_at, o.purchase_date, o.created_at,
+              COALESCE(SUM(l.quantity * (f.item_price + f.shipping_price)),0) AS supplier_cost,
+              COALESCE(SUM(CASE WHEN l.quantity>0 AND f.id IS NULL THEN l.quantity ELSE 0 END),0)::int AS uncosted_units,
               o.progress_bucket, o.progress_step_id, s.name AS progress_step_name, o.manually_completed_at,
               (COALESCE(o.tracking_code,'')<>'' OR o.manually_completed_at IS NOT NULL OR o.status IN ('shipped','delivered')) AS is_completed
        FROM orders o LEFT JOIN order_progress_steps s ON s.id=o.progress_step_id AND s.shop_id=o.shop_id
        LEFT JOIN etsy_order_lines l ON l.order_id=o.id
        LEFT JOIN products p ON p.shop_id=o.shop_id AND p.etsy_listing_id=l.listing_id
+       LEFT JOIN LATERAL (
+         SELECT supplier.id,supplier.item_price,supplier.shipping_price FROM suppliers supplier
+         WHERE supplier.product_id=p.id AND supplier.blocked=FALSE
+           AND (supplier.id=p.selected_supplier_id OR (p.selected_supplier_id IS NULL AND
+             (SELECT COUNT(*) FROM suppliers only_supplier WHERE only_supplier.product_id=p.id AND only_supplier.blocked=FALSE)=1))
+         ORDER BY supplier.id LIMIT 1
+       ) f ON TRUE
        WHERE o.shop_id=$1 GROUP BY o.id,s.id ORDER BY o.created_at DESC,o.id DESC`, [req.params.shopId]
     )).rows);
   } catch (error) {
