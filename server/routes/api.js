@@ -172,8 +172,9 @@ router.put("/alerts/discord", async (req, res) => {
     res.json({ ok: true, configured: true, ...settings });
   } catch (error) {
     const status = error.message.includes("Indique une URL") ? 400 : 500;
-    console.error("Discord alert settings save failed:", error.message);
+    console.error("Discord alert settings save failed:", error.code || "NO_DB_CODE", error.message);
     if (error.code === "23514") return res.status(503).json({ error: "Applique la migration 018_discord_alerts.sql dans Neon avant d’enregistrer le webhook." });
+    if (String(error.message).includes("USER_SECRETS_ENCRYPTION_KEY")) return res.status(503).json({ error: "La clé USER_SECRETS_ENCRYPTION_KEY de Render est absente ou invalide. Vérifie qu’elle contient 32 octets encodés en base64url." });
     res.status(status).json({ error: status === 400 ? error.message : "Impossible d’enregistrer le webhook Discord." });
   }
 });
