@@ -4,8 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server/index.js",
-    "sync:etsy:daily": "node server/jobs/daily-etsy-sync.js"
+    "start": "node server/index.js"
   },
   "dependencies": {
     "busboy": "^1.6.0",

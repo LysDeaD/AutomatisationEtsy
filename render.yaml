@@ -9,21 +9,3 @@ services:
     envVars:
       - key: DATABASE_URL
         sync: false
-  - type: cron
-    name: automatisation-etsy-daily-sync
-    runtime: node
-    plan: 0.5c-512mb
-    schedule: "15 4 * * *"
-    buildCommand: npm install
-    startCommand: npm run sync:etsy:daily
-    envVars:
-      - key: DATABASE_URL
-        sync: false
-      - key: ETSY_KEYSTRING
-        sync: false
-      - key: ETSY_SHARED_SECRET
-        sync: false
-      - key: ETSY_REDIRECT_URI
-        sync: false
-      - key: ETSY_TOKEN_ENCRYPTION_KEY
-        sync: false
