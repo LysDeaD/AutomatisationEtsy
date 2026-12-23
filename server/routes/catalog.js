@@ -3,7 +3,7 @@ import Busboy from "busboy";
 import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
 import { decryptSecret } from "../secrets.js";
-import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingDetails, getEtsyShopFinances, getEtsyListingOptions, getEtsyVariationProperties, createEtsyDraftListing, updateEtsyListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
+import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingDetails, getEtsyShopFinances, getEtsyListingOptions, getEtsyVariationProperties, getEtsyShopSettings, updateEtsyShopSettings, createEtsyDraftListing, updateEtsyListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
 import { requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
 
@@ -102,6 +102,33 @@ router.get("/shops/:shopId/etsy-listing-options", requireApiActive, async (req, 
   catch (error) {
     console.error("Etsy listing options read failed:", error.message);
     res.status(502).json({ error: error.message || "Impossible de charger les catégories et profils Etsy." });
+  }
+});
+
+router.get("/shops/:shopId/etsy-settings", requireApiActive, async (req, res) => {
+  try { res.json(await getEtsyShopSettings(req.params.shopId)); }
+  catch (error) {
+    console.error("Etsy shop settings read failed:", error.message);
+    res.status(502).json({ error: error.message || "Impossible de lire les réglages Etsy." });
+  }
+});
+
+router.put("/shops/:shopId/etsy-settings", requireApiActive, async (req, res) => {
+  const title = String(req.body?.title ?? "").trim();
+  const announcement = String(req.body?.announcement ?? "");
+  const saleMessage = String(req.body?.saleMessage ?? "");
+  const digitalSaleMessage = String(req.body?.digitalSaleMessage ?? "");
+  if (title.length > 55 || announcement.length > 5000 || saleMessage.length > 5000 || digitalSaleMessage.length > 5000) {
+    return res.status(400).json({ error: "Le titre de boutique est limité à 55 caractères et chaque message à 5 000 caractères." });
+  }
+  try {
+    const settings = await updateEtsyShopSettings(req.params.shopId, { title, announcement, saleMessage, digitalSaleMessage });
+    await logUserAction(req.user.id, "Informations et messages de la boutique Etsy modifiés.", req.params.shopId);
+    res.json(settings);
+  } catch (error) {
+    console.error("Etsy shop settings update failed:", error.message);
+    const status = error.message.includes("shops_w") ? 403 : 502;
+    res.status(status).json({ error: error.message || "Etsy n’a pas pu modifier la boutique." });
   }
 });
 

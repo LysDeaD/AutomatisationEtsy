@@ -5,7 +5,7 @@ import { logUserAction } from "../audit.js";
 const API_BASE = "https://api.etsy.com/v3";
 const AUTH_URL = "https://www.etsy.com/oauth/connect";
 const TOKEN_URL = `${API_BASE}/public/oauth/token`;
-const SCOPES = ["shops_r", "listings_r", "listings_w", "transactions_r", "transactions_w"];
+const SCOPES = ["shops_r", "shops_w", "listings_r", "listings_w", "transactions_r", "transactions_w"];
 
 function config() {
   const { ETSY_KEYSTRING, ETSY_SHARED_SECRET, ETSY_REDIRECT_URI, ETSY_TOKEN_ENCRYPTION_KEY } = process.env;
@@ -300,6 +300,49 @@ export async function getEtsyListingOptions(shopId) {
     sections: (sections.results || []).map(item => ({ id: String(item.shop_section_id), name: String(item.title || `Section ${item.shop_section_id}`) })),
     returnPolicies: (returnPolicies.results || []).map(item => ({ id: String(item.return_policy_id), name: `${item.accepts_returns ? "Retours acceptés" : "Pas de retour"} · ${item.accepts_exchanges ? "échanges acceptés" : "pas d’échange"}${item.return_deadline ? ` · ${item.return_deadline} jours` : ""}` })),
     categories,
+  };
+}
+
+export async function getEtsyShopSettings(shopId) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id,c.scopes FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  const token = await validAccessToken(shopId);
+  const shop = await etsyFetch(`${API_BASE}/application/shops/${connection.rows[0].external_shop_id}`, token);
+  return {
+    title: shop.title || "",
+    announcement: shop.announcement || "",
+    saleMessage: shop.sale_message || "",
+    digitalSaleMessage: shop.digital_sale_message || "",
+    canEdit: connection.rows[0].scopes.includes("shops_w"),
+    shopName: shop.shop_name || shop.name || "",
+  };
+}
+
+export async function updateEtsyShopSettings(shopId, input) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id,c.scopes FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  if (!connection.rows[0].scopes.includes("shops_w")) throw new Error("Reconnecte Etsy pour accorder le droit shops_w avant de modifier la boutique.");
+  const token = await validAccessToken(shopId);
+  const body = new URLSearchParams({
+    title: input.title,
+    announcement: input.announcement,
+    sale_message: input.saleMessage,
+    digital_sale_message: input.digitalSaleMessage,
+  });
+  const shop = await etsyFetch(`${API_BASE}/application/shops/${connection.rows[0].external_shop_id}`, token, { method: "PUT", body });
+  return {
+    title: shop.title ?? input.title,
+    announcement: shop.announcement ?? input.announcement,
+    saleMessage: shop.sale_message ?? input.saleMessage,
+    digitalSaleMessage: shop.digital_sale_message ?? input.digitalSaleMessage,
+    canEdit: true,
+    shopName: shop.shop_name || shop.name || "",
   };
 }
 

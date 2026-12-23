@@ -77,6 +77,13 @@ analytics:['Analytics',()=>sec('Paiements Etsy · 12 derniers mois')+financeKpis
 alerts:['Alertes',()=>sec('Alertes actives')+problems()+sec('Canaux',0,B('Envoyer un test Discord','test'))+`<p id="alertTestStatus" class="note" aria-live="polite"></p>`+table(['Canal','Adresse ou webhook','Actif'],Object.entries(chan).map(([k,v])=>[k,`<input class="input-mini" style="width:300px" type="${k==='Discord'?'password':'text'}" placeholder="${k==='Discord'?'https://discord.com/api/webhooks/…':''}" data-hook="${k}" value="${esc(hooks[k])}">`,sw(k,v)]))],
 admin:['Administration',()=>sec('Mon journal d’activité')+`<div id="personalAuditContent">Chargement…</div>`+(siteAdmin?sec('État global du site',0,B('Actualiser','adminRefresh'))+`<div id="siteAdminOverview" class="grid grid-3"><div class="card">Chargement…</div></div>`+sec('Gestion des utilisateurs')+`<div id="siteAdminUsers"></div>`+sec('Journal global du site')+`<div id="auditContent">Chargement…</div>`:'')]};
 V.integrations=['Connexions API',()=>sec('AliExpress — identifiants du compte')+`<div class="card"><p id="aliSettingsState" class="note">Vérification de la configuration…</p><p>Les identifiants seront chiffrés avant leur enregistrement. Ils ne seront plus affichés après sauvegarde.</p><label>App Key<br><input id="aliAppKey" class="input-mini" autocomplete="off"></label><p><label>App Secret<br><input id="aliAppSecret" class="input-mini" type="password" autocomplete="new-password"></label></p><p><label>Access Token<br><input id="aliAccessToken" class="input-mini" type="password" autocomplete="new-password"></label></p><p><button class="btn primary" data-a="saveAliSettings">Enregistrer les identifiants</button> <button class="btn" data-a="deleteAliSettings">Supprimer ma configuration</button></p><p class="note">Laisse les champs vides tant que tu veux utiliser le mode simulation.</p></div>`];
+let etsyShopSettingsState={shopId:null,loading:false,data:null,error:''};
+V.shopSettings=['Gestion de la boutique',()=>{
+  if(etsyShopSettingsState.shopId!==activeShopId||etsyShopSettingsState.loading)return `<div class="card"><p class="note" role="status">Lecture des réglages de la boutique Etsy…</p></div>`;
+  if(etsyShopSettingsState.error)return `<div class="card"><p class="note" role="alert">${esc(etsyShopSettingsState.error)}</p><button class="btn primary" data-a="reloadShopSettings">Réessayer</button></div>`;
+  const data=etsyShopSettingsState.data||{};
+  return `<section class="card shop-settings-card"><div class="section-row"><div><h2>${esc(data.shopName||'Réglages Etsy')}</h2><p class="note">Titre public, annonce de la boutique et messages après achat.</p></div><button class="btn small" data-a="reloadShopSettings" type="button">Actualiser</button></div>${data.canEdit?'':`<div class="shop-settings-permission"><strong>Autorisation Etsy requise</strong><p>Pour enregistrer ces réglages, reconnecte Etsy et accepte le nouvel accès <code>shops_w</code>. Les autorisations actuelles ne permettent que la lecture.</p><a class="btn primary small" href="/api/etsy/connect">Reconnecter Etsy et autoriser</a></div>`}<form id="etsyShopSettingsForm"><label>Titre de la boutique<input class="input-mini" name="title" maxlength="55" value="${esc(data.title||'')}" required><small>55 caractères maximum</small></label><label>Annonce affichée sur la boutique<textarea class="input-mini" name="announcement" rows="5" maxlength="5000">${esc(data.announcement||'')}</textarea></label><label>Message envoyé après un achat physique<textarea class="input-mini" name="saleMessage" rows="5" maxlength="5000">${esc(data.saleMessage||'')}</textarea></label><label>Message envoyé après un achat numérique<textarea class="input-mini" name="digitalSaleMessage" rows="5" maxlength="5000">${esc(data.digitalSaleMessage||'')}</textarea></label><p id="etsyShopSettingsStatus" class="note" role="status"></p><button class="btn primary" type="submit" ${data.canEdit?'':'disabled'}>Enregistrer sur Etsy</button></form></section>`;
+}];
 let selectedProductId=null,stockEditorProductId=null,stockEditMessage='',listingActionMessage='',buyerPricesProductId=null,buyerPrices=[],buyerPricesLoading=false,buyerPricesError='';
 let productDetailsCacheId=null,productDetailsCache=null,productDetailsLoadingId=null,productDetailsError='',productDetailsErrorId=null,etsyEditFormInitializedFor=null;
 let etsyVariationProperties=[];
@@ -206,7 +213,7 @@ $('storeSelect').addEventListener('change',async e=>{
   draw();
 });
 
-function draw(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.v==view));$('title').textContent=V[view][0];$('pageHelp').textContent=pageHelp[view]||'';$('main').innerHTML=etsyPageShortcut(view)+V[view][1]();$('pauseBtn').textContent=paused?'API en pause · Reprendre':'API actives · Mettre en pause';$('pauseBtn').setAttribute('aria-pressed',String(paused));$('pauseBtn').title=paused?'Les appels Etsy et AliExpress sont suspendus pour ce compte.':'Les appels Etsy et AliExpress sont actifs pour ce compte.';$('etsyConnect').disabled=paused;$('etsySync').disabled=paused;$('etsyOrdersSync').disabled=paused;storeSwitch();if(['overview','analytics'].includes(view)&&activeShopId&&financeDataPeriod!=='365'&&!financeLoading)void loadEtsyFinanceData('365',{silent:true});if(['productDetail','editProduct'].includes(view)){const product=D.prod.find(item=>Number(item.id)===Number(selectedProductId));if(product?.etsyListingId)loadEtsyProductDetails(product);if(view==='editProduct')void initializeEtsyEditForm()}if(view==='integrations')loadAliSettings();if(view==='admin')loadSiteAdmin();if(view==='createProduct')loadEtsyListingOptionsForForm()}
+function draw(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.v==view));$('title').textContent=V[view][0];$('pageHelp').textContent=pageHelp[view]||'';$('main').innerHTML=etsyPageShortcut(view)+V[view][1]();$('pauseBtn').textContent=paused?'API en pause · Reprendre':'API actives · Mettre en pause';$('pauseBtn').setAttribute('aria-pressed',String(paused));$('pauseBtn').title=paused?'Les appels Etsy et AliExpress sont suspendus pour ce compte.':'Les appels Etsy et AliExpress sont actifs pour ce compte.';$('etsyConnect').disabled=paused;$('etsySync').disabled=paused;$('etsyOrdersSync').disabled=paused;storeSwitch();if(['overview','analytics'].includes(view)&&activeShopId&&financeDataPeriod!=='365'&&!financeLoading)void loadEtsyFinanceData('365',{silent:true});if(['productDetail','editProduct'].includes(view)){const product=D.prod.find(item=>Number(item.id)===Number(selectedProductId));if(product?.etsyListingId)loadEtsyProductDetails(product);if(view==='editProduct')void initializeEtsyEditForm()}if(view==='integrations')loadAliSettings();if(view==='shopSettings')void loadEtsyShopSettings();if(view==='admin')loadSiteAdmin();if(view==='createProduct')loadEtsyListingOptionsForForm()}
 async function initializeApiPause(){const response=await fetch('/api/automation/api-pause');const result=await response.json();if(!response.ok)throw Error(result.error||'État des API indisponible');paused=Boolean(result.paused)}
 async function loadSiteAdmin(){
   const personalTarget=$('personalAuditContent');
@@ -244,6 +251,7 @@ function uptimeRobotCard(state){
   return `<div class="card"><div class="label">UptimeRobot</div><div class="value">${badge(label,tone)}</div><p class="note">${state.up} en ligne · ${state.down} en panne · ${state.paused} en pause</p>${table(['Moniteur','Adresse','État'],rows)}</div>`;
 }
 async function loadAliSettings(){const state=$('aliSettingsState');try{const r=await fetch('/api/integrations/aliexpress'),d=await r.json();if(!r.ok)throw Error(d.error||'État indisponible');state.textContent=d.configured?'Identifiants AliExpress enregistrés pour ce compte.':'Aucun identifiant enregistré : la recherche utilisera la simulation.'}catch(e){state.textContent=e.message}}
+async function loadEtsyShopSettings(force=false){if(!activeShopId||etsyShopSettingsState.loading||!force&&etsyShopSettingsState.shopId===activeShopId&&(etsyShopSettingsState.data||etsyShopSettingsState.error))return;etsyShopSettingsState={shopId:activeShopId,loading:true,data:null,error:''};draw();try{const response=await fetch(`/api/shops/${activeShopId}/etsy-settings`),result=await response.json();if(!response.ok)throw Error(result.error||'Lecture des réglages Etsy impossible.');etsyShopSettingsState={shopId:activeShopId,loading:false,data:result,error:''}}catch(error){etsyShopSettingsState={shopId:activeShopId,loading:false,data:null,error:error.message}}if(view==='shopSettings')draw()}
 function form(k,i){
   edit={k,i,simulated:Boolean(D[k][i]?.simulated)};const o=D[k][i]||{};
   if(k==='prod'&&i<0){
@@ -383,10 +391,10 @@ $('f').addEventListener('submit',async e=>{
   if(k==='prod'&&o.nom&&o.nom!=v.nom)[...D.four,...D.cmd,...D.avis].forEach(x=>{if(x.produit==o.nom)x.produit=v.nom});
   Object.assign(o,v);if(i<0)D[k].push(o);log((i<0?'Ajout : ':'Modification : ')+(o.nom||o.motif||o.mot||o.num||o.produit));$('dlg').close();draw();
 });
-const navGroups={'Ma boutique':['overview','orders','products','suppliers'],'Mes chiffres':['analytics','finance','addproduct'],'Réglages':['alerts','integrations','admin'],'Aide':['vocabulary']};
-const pageNames={analytics:'Statistiques',addproduct:'Conseiller de produit',integrations:'Connexion AliExpress',vocabulary:'Lexique'};
+const navGroups={'Ma boutique':['overview','orders','products','suppliers'],'Mes chiffres':['analytics','finance','addproduct'],'Réglages':['alerts','integrations','shopSettings','admin'],'Aide':['vocabulary']};
+const pageNames={analytics:'Statistiques',addproduct:'Conseiller de produit',integrations:'Connexion AliExpress',shopSettings:'Gestion de la boutique',vocabulary:'Lexique'};
 Object.entries(pageNames).forEach(([key,name])=>{if(V[key])V[key][0]=name});
-const pageHelp={overview:'L’essentiel de ta boutique et ce qui demande ton attention.',orders:'Suis chaque vente, de la commande fournisseur à la livraison.',products:'Tes annonces Etsy : prix, ventes et stock.',analytics:'Ce que tes annonces rapportent, d’après les données Etsy.',finance:'Paiements, frais, versements et marges estimées de ta boutique.',addproduct:'Prépare un prompt produit à compléter dans ChatGPT.',alerts:'Ce qui pose problème et où tu veux être prévenu.',integrations:'Les identifiants qui permettent de lire les produits AliExpress.',vocabulary:'Les termes du commerce en ligne expliqués simplement.'};
+const pageHelp={overview:'L’essentiel de ta boutique et ce qui demande ton attention.',orders:'Suis chaque vente, de la commande fournisseur à la livraison.',products:'Tes annonces Etsy : prix, ventes et stock.',analytics:'Ce que tes annonces rapportent, d’après les données Etsy.',finance:'Paiements, frais, versements et marges estimées de ta boutique.',addproduct:'Prépare un prompt produit à compléter dans ChatGPT.',alerts:'Ce qui pose problème et où tu veux être prévenu.',integrations:'Les identifiants qui permettent de lire les produits AliExpress.',shopSettings:'Titre, annonce et messages envoyés aux acheteurs Etsy.',vocabulary:'Les termes du commerce en ligne expliqués simplement.'};
 $('nav').innerHTML=Object.entries(navGroups).map(([group,keys])=>`<div class="nav-group-label">${group}</div>`+keys.filter(key=>V[key]).map(key=>`<button class="nav-item" data-v="${key}">${V[key][0]}</button>`).join('')).join('');
 function theme(t){document.documentElement.dataset.theme=t;$('themeToggle').textContent=t=='dark'?'Mode clair':'Mode sombre';try{localStorage.setItem('dc_theme',t)}catch(e){}}
 let t0='light';try{t0=localStorage.getItem('dc_theme')||'light'}catch(e){}theme(t0);
@@ -438,6 +446,7 @@ if(a==='supplierOrder'||a==='shipOrder'){
 }
 if(a==='productDetail'){selectedProductId=Number(id);listingActionMessage='';view='productDetail';draw();return}
 if(a==='editEtsyListing'){selectedProductId=Number(id);etsyEditFormInitializedFor=null;view='editProduct';draw();window.scrollTo({top:0,behavior:'smooth'});return}
+if(a==='reloadShopSettings'){etsyShopSettingsState={shopId:null,loading:false,data:null,error:''};await loadEtsyShopSettings(true);return}
 if(a==='loadEtsyCountryPrices'){
   buyerPricesProductId=Number(id);buyerPrices=[];buyerPricesLoading=true;buyerPricesError='';draw();
   try{const response=await fetch(`/api/shops/${activeShopId}/products/${id}/etsy-country-prices`);const result=await response.json();if(!response.ok)throw Error(result.error||'Lecture des prix par pays impossible');buyerPrices=Array.isArray(result.prices)?result.prices:[]}
@@ -563,6 +572,17 @@ else if(a=='use'){
 }
 draw()});
 document.addEventListener('submit',async event=>{
+  if(event.target.id==='etsyShopSettingsForm'){
+    event.preventDefault();
+    const form=event.target,values=Object.fromEntries(new FormData(form)),status=$('etsyShopSettingsStatus'),button=form.querySelector('[type="submit"]');
+    button.disabled=true;status.textContent='Enregistrement des réglages sur Etsy…';
+    try{
+      const response=await fetch(`/api/shops/${activeShopId}/etsy-settings`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)}),result=await response.json();
+      if(!response.ok)throw Error(result.error||'Enregistrement des réglages impossible.');
+      etsyShopSettingsState={shopId:activeShopId,loading:false,data:result,error:''};draw();
+    }catch(error){status.textContent=error.message;button.disabled=false}
+    return;
+  }
   if(event.target.id==='etsyEditListingForm'){
     event.preventDefault();
     if(paused)return;
