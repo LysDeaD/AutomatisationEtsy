@@ -525,7 +525,9 @@ router.post("/shops/:shopId/suppliers/lookup", requireApiActive, async (req, res
     if (!shop.rowCount) return res.status(404).json({ error: "Shop not found" });
     const saved = await pool.query("SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]);
     const credentials = saved.rowCount ? JSON.parse(decryptSecret(saved.rows[0].credentials_encrypted)) : null;
-    res.json(await lookupAliExpressProduct(productUrl, credentials));
+    const result = await lookupAliExpressProduct(productUrl, credentials);
+    await logUserAction(req.user.id, `Conseiller produit AliExpress consulté${result.productId ? ` (ID ${result.productId})` : ""}${result.simulated ? " avec des données simulées" : " avec les données disponibles de l’API"}.`, req.params.shopId);
+    res.json(result);
   } catch (error) {
     console.error("AliExpress product lookup failed:", error.message);
     res.status(502).json({ error: error.message || "Could not read the AliExpress product" });
@@ -654,7 +656,7 @@ router.post("/shops/:shopId/order-progress-steps", async (req, res) => {
     const position = [1,2,3,4,5].find(value => !used.has(value));
     const inserted = await client.query("INSERT INTO order_progress_steps(shop_id,name,position,color) VALUES($1,$2,$3,$4) RETURNING id,name,position,color", [req.params.shopId,name,position,color.toUpperCase()]);
     await client.query("COMMIT");
-    await logUserAction(req.user.id, `Étape de commande « ${name} » créée.`, req.params.shopId);
+    await logUserAction(req.user.id, `Catégorie de commande « ${name} » créée avec la couleur ${color.toUpperCase()}.`, req.params.shopId);
     res.status(201).json(inserted.rows[0]);
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
@@ -672,7 +674,7 @@ router.put("/shops/:shopId/order-progress-steps/:stepId", async (req, res) => {
   try {
     const result = await pool.query("UPDATE order_progress_steps SET name=$1,color=$2 WHERE id=$3 AND shop_id=$4 RETURNING id,name,position,color", [name,color.toUpperCase(),req.params.stepId,req.params.shopId]);
     if (!result.rowCount) return res.status(404).json({ error: "Étape introuvable." });
-    await logUserAction(req.user.id, `Étape de commande renommée « ${name} ».`, req.params.shopId);
+    await logUserAction(req.user.id, `Catégorie de commande mise à jour : « ${name} », couleur ${color.toUpperCase()}.`, req.params.shopId);
     res.json(result.rows[0]);
   } catch (error) {
     console.error("Order progress step update failed:", error.message);
@@ -690,7 +692,7 @@ router.delete("/shops/:shopId/order-progress-steps/:stepId", async (req, res) =>
     await client.query(`UPDATE orders SET progress_bucket=CASE WHEN status='cancelled' THEN 'problems' ELSE 'new' END
       WHERE shop_id=$1 AND progress_bucket='custom' AND progress_step_id IS NULL`, [req.params.shopId]);
     await client.query("COMMIT");
-    await logUserAction(req.user.id, `Étape de commande « ${removed.rows[0].name} » supprimée; les commandes ouvertes ont été replacées dans la première étape disponible.`, req.params.shopId);
+    await logUserAction(req.user.id, `Catégorie de commande « ${removed.rows[0].name} » supprimée; les commandes concernées ont été replacées dans Nouvelles ou Problèmes.`, req.params.shopId);
     res.json({ ok: true });
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
@@ -703,6 +705,7 @@ router.post("/shops/:shopId/orders/:orderId/progress", async (req, res) => {
   if (!asPositiveId(req.params.orderId)) return res.status(400).json({ error: "Identifiant de commande invalide." });
   const bucket = String(req.body?.bucket || "");
   const stageId = req.body?.stepId == null || req.body.stepId === "" ? null : Number(req.body.stepId);
+  let destination = bucket === "new" ? "Nouvelles" : bucket === "problems" ? "Problèmes" : bucket === "completed" ? "Terminées" : "";
   if (!["new", "problems", "custom", "completed"].includes(bucket) || bucket === "custom" && !asPositiveId(stageId) || bucket !== "custom" && stageId !== null) return res.status(400).json({ error: "Étape de progression invalide." });
   try {
     if (bucket === "completed") {
@@ -711,13 +714,14 @@ router.post("/shops/:shopId/orders/:orderId/progress", async (req, res) => {
       if (order.rows[0].status !== "cancelled") return res.status(409).json({ error: "Seules les commandes annulées par Etsy peuvent être déplacées vers Terminées sans suivi." });
     }
     if (bucket === "custom") {
-      const step = await pool.query("SELECT id FROM order_progress_steps WHERE id=$1 AND shop_id=$2", [stageId,req.params.shopId]);
+      const step = await pool.query("SELECT id,name FROM order_progress_steps WHERE id=$1 AND shop_id=$2", [stageId,req.params.shopId]);
       if (!step.rowCount) return res.status(404).json({ error: "Étape introuvable pour cette boutique." });
+      destination = step.rows[0].name;
     }
     const updated = await pool.query(`UPDATE orders SET progress_bucket=$1,progress_step_id=$2,updated_at=NOW() WHERE id=$3 AND shop_id=$4
       AND manually_completed_at IS NULL AND COALESCE(tracking_code,'')='' AND status NOT IN ('shipped','delivered') RETURNING external_order_id`, [bucket,stageId,req.params.orderId,req.params.shopId]);
     if (!updated.rowCount) return res.status(409).json({ error: "Commande introuvable, annulée ou déjà terminée." });
-    await logUserAction(req.user.id, `Progression de la commande Etsy #${updated.rows[0].external_order_id} mise à jour.`, req.params.shopId);
+    await logUserAction(req.user.id, `Commande Etsy #${updated.rows[0].external_order_id} déplacée vers « ${destination} ».`, req.params.shopId);
     res.json({ ok: true });
   } catch (error) { console.error("Order progress update failed:", error.message); res.status(500).json({ error: "Impossible de modifier la progression de la commande." }); }
 });

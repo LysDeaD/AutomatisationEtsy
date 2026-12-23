@@ -149,10 +149,10 @@ router.get("/integrations/aliexpress", async (req, res) => {
 router.put("/integrations/aliexpress", async (req, res) => {
   const {appKey,appSecret,accessToken}=req.body||{};
   if([appKey,appSecret,accessToken].some(value=>typeof value!=="string"||!value.trim()||value.length>10000)) return res.status(400).json({error:"Renseigne la clé, le secret et le jeton AliExpress."});
-  try { const credentials_encrypted=encryptSecret(JSON.stringify({appKey:appKey.trim(),appSecret:appSecret.trim(),accessToken:accessToken.trim()})); await pool.query(`INSERT INTO user_integrations(user_account_id,provider,credentials_encrypted) VALUES($1,'aliexpress',$2) ON CONFLICT(user_account_id,provider) DO UPDATE SET credentials_encrypted=EXCLUDED.credentials_encrypted,updated_at=NOW()`,[req.user.id,credentials_encrypted]); res.json({ok:true}); }
+  try { const credentials_encrypted=encryptSecret(JSON.stringify({appKey:appKey.trim(),appSecret:appSecret.trim(),accessToken:accessToken.trim()})); await pool.query(`INSERT INTO user_integrations(user_account_id,provider,credentials_encrypted) VALUES($1,'aliexpress',$2) ON CONFLICT(user_account_id,provider) DO UPDATE SET credentials_encrypted=EXCLUDED.credentials_encrypted,updated_at=NOW()`,[req.user.id,credentials_encrypted]); await logUserAction(req.user.id,"Identifiants AliExpress enregistrés ou remplacés."); res.json({ok:true}); }
   catch(error){console.error("AliExpress settings save failed:",error.message);res.status(500).json({error:"Impossible d’enregistrer les identifiants chiffrés; vérifie la clé Render et la migration 007."});}
 });
-router.delete("/integrations/aliexpress", async (req,res)=>{try{await pool.query("DELETE FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]);res.json({ok:true});}catch(error){console.error("AliExpress settings delete failed:",error.message);res.status(500).json({error:"Suppression impossible"});}});
+router.delete("/integrations/aliexpress", async (req,res)=>{try{const result=await pool.query("DELETE FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]);if(result.rowCount)await logUserAction(req.user.id,"Identifiants AliExpress supprimés.");res.json({ok:true});}catch(error){console.error("AliExpress settings delete failed:",error.message);res.status(500).json({error:"Suppression impossible"});}});
 router.get("/alerts/discord", async (req, res) => {
   try {
     const config = await getDiscordAlertConfig(req.user.id);
@@ -246,6 +246,7 @@ router.post("/alerts/discord/test", async (req, res) => {
       return res.status(502).json({ error: response.status === 401 || response.status === 404 ? "Discord refuse ce webhook. Vérifie que l’URL est complète et toujours active." : `Discord a refusé le test (HTTP ${response.status}).` });
     }
     const message = await response.json().catch(() => null);
+    await logUserAction(req.user.id, `Webhook Discord testé${mentionUsers.length||mentionRole?` avec ${mentionUsers.length} utilisateur(s) et ${mentionRole?"un rôle":"aucun rôle"}`:" sans mention"}.`);
     return res.json({ ok: true, messageId: message?.id || null, channelId: message?.channel_id || null });
   } catch (error) {
     console.error("Discord webhook test request failed:", error.message);
