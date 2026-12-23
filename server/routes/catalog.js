@@ -3,7 +3,7 @@ import Busboy from "busboy";
 import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
 import { decryptSecret } from "../secrets.js";
-import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingOptions, getEtsyVariationProperties, createEtsyDraftListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
+import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingDetails, getEtsyListingOptions, getEtsyVariationProperties, createEtsyDraftListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
 import { requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
 
@@ -260,6 +260,24 @@ router.get("/shops/:shopId/products/:productId/etsy-country-prices", requireApiA
   } catch (error) {
     console.error("Etsy country price lookup failed:", error.message);
     res.status(502).json({ error: "Impossible de récupérer les prix Etsy par pays." });
+  }
+});
+
+router.get("/shops/:shopId/products/:productId/etsy-details", requireApiActive, async (req, res) => {
+  if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.productId)) {
+    return res.status(400).json({ error: "Identifiant de boutique ou produit invalide." });
+  }
+  try {
+    const product = await pool.query(
+      "SELECT etsy_listing_id FROM products WHERE id=$1 AND shop_id=$2", [req.params.productId, req.params.shopId]
+    );
+    if (!product.rowCount || product.rows[0].etsy_listing_id == null) {
+      return res.status(404).json({ error: "Cette fiche produit n’est pas liée à une annonce Etsy." });
+    }
+    res.json(await getEtsyListingDetails(req.params.shopId, String(product.rows[0].etsy_listing_id)));
+  } catch (error) {
+    console.error("Etsy listing details read failed:", error.message);
+    res.status(502).json({ error: error.message || "Impossible de récupérer les détails de cette annonce Etsy." });
   }
 });
 

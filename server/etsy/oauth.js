@@ -620,6 +620,40 @@ export async function getEtsyBuyerPrices(shopId, listingId) {
     }
   }));
 }
+
+export async function getEtsyListingDetails(shopId, listingId) {
+  const connection = await pool.query(
+    `SELECT s.external_shop_id, c.scopes FROM shops s
+     JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.id=$1 AND s.platform='etsy'`, [shopId]
+  );
+  if (!connection.rowCount) throw new Error("Cette boutique Etsy n’est pas connectée.");
+  if (!connection.rows[0].scopes.includes("listings_r")) {
+    throw new Error("Autorise listings_r en reconnectant Etsy pour lire les détails de l’annonce.");
+  }
+  const token = await validAccessToken(shopId);
+  const id = encodeURIComponent(listingId);
+  const results = await Promise.allSettled([
+    etsyFetch(`${API_BASE}/application/listings/${id}?includes=Images,Personalization`, token),
+    etsyFetch(`${API_BASE}/application/listings/${id}/inventory?max_variations_supported=3`, token),
+    etsyFetch(`${API_BASE}/application/listings/${id}/videos`, token),
+    etsyFetch(`${API_BASE}/application/listings/batch/shipping?listing_ids=${id}`, token),
+  ]);
+  if (results[0].status === "rejected") throw results[0].reason;
+  const [listing, inventory, videos, shipping] = results;
+  return {
+    listing: listing.value,
+    inventory: inventory.status === "fulfilled" ? inventory.value : null,
+    videos: videos.status === "fulfilled" ? videos.value : null,
+    shipping: shipping.status === "fulfilled" ? shipping.value : null,
+    unavailable: {
+      inventory: inventory.status === "rejected",
+      videos: videos.status === "rejected",
+      shipping: shipping.status === "rejected",
+    },
+  };
+}
+
 function receiptStatus(receipt, deliveredByEtsy = false) {
   const normalized = String(receipt?.status || "").trim().toLowerCase();
   if (normalized === "canceled" || normalized === "cancelled") return "cancelled";
