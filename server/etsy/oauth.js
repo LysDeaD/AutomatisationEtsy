@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { pool } from "../db/index.js";
 import { logUserAction } from "../audit.js";
+import { sendDiscordAlert } from "../discord.js";
 
 const API_BASE = "https://api.etsy.com/v3";
 const AUTH_URL = "https://www.etsy.com/oauth/connect";
@@ -646,15 +647,24 @@ export async function processEtsyWebhook(payload) {
       throw new Error("Invalid Etsy order webhook");
     }
     const status = ({"order.paid":"received", "order.shipped":"shipped", "order.delivered":"delivered", "order.canceled":"cancelled"})[eventType];
-    await pool.query(
+    const previous = await pool.query("SELECT status FROM orders WHERE shop_id=$1 AND external_order_id=$2", [shopId, receiptMatch[1]]);
+    const updatedOrder = await pool.query(
       `INSERT INTO orders(shop_id,external_order_id,status,sale_amount) VALUES($1,$2,$3,0)
        ON CONFLICT(shop_id,external_order_id) DO UPDATE SET
          status=CASE WHEN orders.status='cancelled' OR (orders.status='delivered' AND EXCLUDED.status IN ('received','shipped'))
            OR (orders.status='shipped' AND EXCLUDED.status='received') THEN orders.status ELSE EXCLUDED.status END,
-         updated_at=NOW()`, [shopId, receiptMatch[1], status]
+         updated_at=NOW() RETURNING status`, [shopId, receiptMatch[1], status]
     );
     const orderAction = ({"order.paid":"paiement reçu", "order.shipped":"expédiée", "order.delivered":"livrée", "order.canceled":"annulée"})[eventType];
     await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : commande #${receiptMatch[1]} ${orderAction}.`, shopId);
+    if (!previous.rowCount || previous.rows[0].status !== updatedOrder.rows[0].status) {
+      const event = eventType === "order.paid" || eventType === "order.canceled" ? "orders" : "shipments";
+      await sendDiscordAlert(shopResult.rows[0].owner_user_id, event, {
+        title: eventType === "order.paid" ? "Nouvelle commande Etsy" : eventType === "order.canceled" ? "Commande Etsy annulée" : eventType === "order.shipped" ? "Commande Etsy expédiée" : "Commande Etsy livrée",
+        description: `La commande #${receiptMatch[1]} est maintenant ${orderAction}.`,
+        color: eventType === "order.canceled" ? 0xed4245 : 0x57f287
+      });
+    }
     return { ok: true };
   }
 
@@ -662,14 +672,16 @@ export async function processEtsyWebhook(payload) {
     const listingId = String(payload.listing_id || new URL(String(payload.resource_url || "")).pathname.match(/\/listings\/(\d+)/)?.[1] || "");
     if (!/^\d+$/.test(listingId) || !["listing.created", "listing.updated", "listing.deleted"].includes(eventType)) throw new Error("Invalid Etsy listing webhook");
     if (eventType === "listing.deleted") {
-      await pool.query(`UPDATE products SET etsy_listing_state='deleted', etsy_quantity=0, etsy_out_of_stock=TRUE, updated_at=NOW()
-        WHERE shop_id=$1 AND etsy_listing_id=$2`, [shopId, listingId]);
+      const deleted = await pool.query(`UPDATE products SET etsy_listing_state='deleted', etsy_quantity=0, etsy_out_of_stock=TRUE, updated_at=NOW()
+        WHERE shop_id=$1 AND etsy_listing_id=$2 AND etsy_listing_state IS DISTINCT FROM 'deleted' RETURNING name`, [shopId, listingId]);
       await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : annonce #${listingId} supprimée.`, shopId);
+      if (deleted.rowCount) await sendDiscordAlert(shopResult.rows[0].owner_user_id, "listings", { title: "Annonce Etsy supprimée", description: `« ${deleted.rows[0].name} » (#${listingId}) a été supprimée sur Etsy.`, color: 0xed4245 });
       return { ok: true };
     }
     const token = await validAccessToken(shopId);
     const listing = await etsyFetch(`${API_BASE}/application/shops/${externalShopId}/listings/${listingId}?includes=Images`, token);
     const item = listing.results?.[0] || listing;
+    const listingBefore = await pool.query("SELECT name,sale_price,etsy_listing_state,etsy_listing_url FROM products WHERE shop_id=$1 AND etsy_listing_id=$2", [shopId, listingId]);
     await pool.query(
       `INSERT INTO products(shop_id,name,sale_price,sales_count,etsy_listing_id,etsy_listing_state,etsy_listing_url,etsy_views,etsy_quantity,etsy_out_of_stock,etsy_image_url)
        VALUES($1,$2,$3,0,$4,$5,$6,$7,$8,CASE WHEN $8::int IS NULL THEN NULL ELSE $8::int=0 END,$9)
@@ -685,6 +697,10 @@ export async function processEtsyWebhook(payload) {
        Number.isFinite(Number(item.quantity)) ? Number(item.quantity) : null,listingImage(item.images)]
     );
     await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : annonce « ${String(item.title || `#${listingId}`).slice(0, 120)} » ${eventType === "listing.created" ? "créée" : "modifiée"}.`, shopId);
+    const listingChanged = !listingBefore.rowCount || listingBefore.rows[0].name !== String(item.title || `Etsy listing ${listingId}`).slice(0, 200) || Number(listingBefore.rows[0].sale_price) !== listingPrice(item.price) || listingBefore.rows[0].etsy_listing_state !== String(item.state || "active") || listingBefore.rows[0].etsy_listing_url !== (item.url || null);
+    if ((eventType === "listing.created" && !listingBefore.rowCount) || (eventType === "listing.updated" && listingChanged)) {
+      await sendDiscordAlert(shopResult.rows[0].owner_user_id, "listings", { title: eventType === "listing.created" ? "Annonce Etsy créée" : "Annonce Etsy modifiée", description: `« ${String(item.title || `#${listingId}`).slice(0, 180)} »`, color: eventType === "listing.created" ? 0x57f287 : 0x5865f2 });
+    }
     return { ok: true };
   }
 
@@ -701,7 +717,8 @@ export async function processEtsyWebhook(payload) {
     const inventory = await etsyFetch(`${API_BASE}/application/listings/${listingId}/inventory`, token);
     const products = Array.isArray(inventory.products) ? inventory.products : [];
     const offerings = products.flatMap(item => Array.isArray(item.offerings) ? item.offerings : []);
-    await pool.query(
+    const before = await pool.query("SELECT name,etsy_quantity FROM products WHERE shop_id=$1 AND etsy_listing_id=$2", [shopId, listingId]);
+    const after = await pool.query(
       `UPDATE products SET etsy_quantity=(
          SELECT COALESCE(SUM(GREATEST(0,COALESCE((o->>'quantity')::int,0))),0)
          FROM jsonb_array_elements($3::jsonb) o
@@ -711,10 +728,13 @@ export async function processEtsyWebhook(payload) {
          SELECT 1 FROM jsonb_array_elements($3::jsonb) o
          WHERE COALESCE((o->>'is_enabled')::boolean,false) AND NOT COALESCE((o->>'is_deleted')::boolean,false)
            AND COALESCE((o->>'quantity')::int,0)>0
-       ), updated_at=NOW() WHERE shop_id=$1 AND etsy_listing_id=$2`,
+       ), updated_at=NOW() WHERE shop_id=$1 AND etsy_listing_id=$2 RETURNING name,etsy_quantity`,
       [shopId, listingId, JSON.stringify(offerings)]
     );
     await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : stock de l’annonce #${listingId} mis à jour (${eventType}).`, shopId);
+    if (before.rowCount && after.rowCount && Number(after.rows[0].etsy_quantity) === 0 && Number(before.rows[0].etsy_quantity) > 0) {
+      await sendDiscordAlert(shopResult.rows[0].owner_user_id, "stock", { title: "Rupture de stock Etsy", description: `« ${after.rows[0].name} » (#${listingId}) est épuisé.`, color: 0xed4245 });
+    }
     return { ok: true };
   }
   return { ignored: true };

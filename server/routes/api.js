@@ -2,9 +2,11 @@ import { Router } from "express";
 import { authStatus, createFirstAccount, login, logout, registerAccount, requireAuth, requireSiteAdmin, requireApiActive, getSession } from "../auth.js";
 import { checkDatabase } from "../db/index.js";
 import { pool } from "../db/index.js";
+import { logUserAction } from "../audit.js";
 import catalogRouter from "./catalog.js";
 import etsyRouter from "./etsy.js";
-import { encryptSecret, decryptSecret } from "../secrets.js";
+import { encryptSecret } from "../secrets.js";
+import { getDiscordAlertConfig, normalizeDiscordAlertSettings, parseDiscordWebhookUrl, saveDiscordAlertConfig } from "../discord.js";
 
 const router = Router();
 
@@ -151,14 +153,49 @@ router.put("/integrations/aliexpress", async (req, res) => {
   catch(error){console.error("AliExpress settings save failed:",error.message);res.status(500).json({error:"Impossible d’enregistrer les identifiants chiffrés; vérifie la clé Render et la migration 007."});}
 });
 router.delete("/integrations/aliexpress", async (req,res)=>{try{await pool.query("DELETE FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]);res.json({ok:true});}catch(error){console.error("AliExpress settings delete failed:",error.message);res.status(500).json({error:"Suppression impossible"});}});
+router.get("/alerts/discord", async (req, res) => {
+  try {
+    const config = await getDiscordAlertConfig(req.user.id);
+    res.json({ configured: Boolean(config), enabled: Boolean(config?.enabled), events: config?.events || normalizeDiscordAlertSettings().events });
+  } catch (error) {
+    console.error("Discord alert settings read failed:", error.message);
+    res.status(500).json({ error: "Impossible de lire la configuration Discord." });
+  }
+});
+router.put("/alerts/discord", async (req, res) => {
+  const webhookUrl = typeof req.body?.webhookUrl === "string" ? req.body.webhookUrl.trim() : "";
+  const parsedUrl = webhookUrl ? parseDiscordWebhookUrl(webhookUrl) : null;
+  if (webhookUrl && !parsedUrl) return res.status(400).json({ error: "Utilise l’URL HTTPS complète d’un webhook Discord." });
+  try {
+    const settings = await saveDiscordAlertConfig(req.user.id, webhookUrl, req.body || {});
+    await logUserAction(req.user.id, `Configuration des alertes Discord ${settings.enabled ? "activée" : "désactivée"}.`);
+    res.json({ ok: true, configured: true, ...settings });
+  } catch (error) {
+    const status = error.message.includes("Indique une URL") ? 400 : 500;
+    console.error("Discord alert settings save failed:", error.message);
+    if (error.code === "23514") return res.status(503).json({ error: "Applique la migration 018_discord_alerts.sql dans Neon avant d’enregistrer le webhook." });
+    res.status(status).json({ error: status === 400 ? error.message : "Impossible d’enregistrer le webhook Discord." });
+  }
+});
+router.delete("/alerts/discord", async (req, res) => {
+  try {
+    await pool.query("DELETE FROM user_integrations WHERE user_account_id=$1 AND provider='discord'", [req.user.id]);
+    await logUserAction(req.user.id, "Configuration du webhook Discord supprimée.");
+    res.json({ ok: true });
+  } catch (error) {
+    console.error("Discord alert settings delete failed:", error.message);
+    res.status(500).json({ error: "Impossible de supprimer la configuration Discord." });
+  }
+});
 router.post("/alerts/discord/test", async (req, res) => {
   const rawUrl = typeof req.body?.webhookUrl === "string" ? req.body.webhookUrl.trim() : "";
-  let webhook;
-  try { webhook = new URL(rawUrl); }
-  catch { return res.status(400).json({ error: "URL de webhook Discord invalide." }); }
-  if (webhook.protocol !== "https:" || !["discord.com", "discordapp.com"].includes(webhook.hostname) || !/^\/api\/webhooks\/\d+\/[A-Za-z0-9._-]+\/?$/.test(webhook.pathname)) {
-    return res.status(400).json({ error: "Utilise l’URL complète d’un webhook Discord (discord.com/api/webhooks/…)." });
+  let webhook = rawUrl ? parseDiscordWebhookUrl(rawUrl) : null;
+  if (rawUrl && !webhook) return res.status(400).json({ error: "Utilise l’URL complète d’un webhook Discord (discord.com/api/webhooks/…)." });
+  if (!webhook) {
+    try { webhook = (await getDiscordAlertConfig(req.user.id))?.webhookUrl || null; }
+    catch (error) { console.error("Discord saved webhook read failed:", error.message); }
   }
+  if (!webhook) return res.status(400).json({ error: "Enregistre un webhook Discord ou colle son URL avant le test." });
   webhook.searchParams.set("wait", "true");
   try {
     const response = await fetch(webhook, {

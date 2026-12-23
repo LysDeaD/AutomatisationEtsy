@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { beginAuthorization, completeAuthorization, connectedShops, syncAllConnectedShops, syncAllConnectedReceipts, processEtsyWebhook } from "../etsy/oauth.js";
 import { requireAuth, requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
+import { sendDiscordAlert } from "../discord.js";
 
 const router = Router();
 
@@ -74,6 +75,7 @@ router.post("/sync", requireAuth, requireApiActive, async (req, res) => {
     res.json({ synced });
   } catch (error) {
     console.error("Etsy listing sync failed:", error.message);
+    await sendDiscordAlert(req.user.id, "errors", { title: "Échec de synchronisation des annonces Etsy", description: "La synchronisation des annonces a échoué. Ouvre l’application pour consulter l’erreur et relancer l’opération.", color: 0xed4245 });
     res.status(502).json({ error: "Could not synchronize Etsy listings" });
   }
 });
@@ -84,6 +86,7 @@ router.post("/orders/sync", requireAuth, requireApiActive, async (req, res) => {
     res.json({ synced });
   } catch (error) {
     console.error("Etsy order sync failed:", error.message);
+    await sendDiscordAlert(req.user.id, "errors", { title: "Échec de synchronisation des commandes Etsy", description: "La synchronisation des commandes a échoué. Ouvre l’application pour consulter l’erreur et relancer l’opération.", color: 0xed4245 });
     res.status(502).json({ error: error.message.includes("reconnected") ? error.message : "Could not synchronize Etsy orders" });
   }
 });
