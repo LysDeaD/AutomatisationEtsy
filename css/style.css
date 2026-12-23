@@ -207,3 +207,4 @@ td.empty{text-align:center;color:var(--text-dim);padding:28px}
 .main .card label:not(.cp-check){font-size:13px;font-weight:600}.main .card label .input-mini{display:block;width:100%;max-width:420px;margin-top:5px}
 .section-row h2{font-size:17px}
 
+.etsy-shortcut-bar{display:flex;justify-content:flex-end;margin:0 0 12px}.etsy-shortcut-bar .btn{padding:8px 13px;border-radius:8px;font-size:12px;font-weight:650}
