@@ -546,9 +546,13 @@ async function alertSupplierBecameCheapest(userId, shopId, productId, supplierId
     WHERE p.id=$1 AND p.shop_id=$2 AND f.id=$3 AND f.blocked=FALSE`, [productId,shopId,supplierId]);
   if (!result.rowCount) return;
   const supplier=result.rows[0],current=Number(supplier.current_total),other=Number(supplier.competitor_total);
-  if (!Number.isFinite(other) || current >= other-0.005 || (previousTotal!==null && Number(previousTotal)<other-0.005)) return;
+  if (!Number.isFinite(other)) return;
+  const previous=previousTotal===null?null:Number(previousTotal),nowCheaper=current<other-0.005,wasCheaper=previous!==null&&previous<other-0.005;
+  if(previous===null?!nowCheaper:nowCheaper===wasCheaper)return;
+  const cheaper=nowCheaper?supplier.supplier_name:supplier.competitor_name,expensive=nowCheaper?supplier.competitor_name:supplier.supplier_name,cheaperTotal=nowCheaper?current:other,expensiveTotal=nowCheaper?other:current;
   const isSimulated=supplier.is_simulated||supplier.competitor_is_simulated,simulation=isSimulated?"Comparaison issue de la simulation AliExpress. ":"";
-  await sendDiscordAlert(userId,"supplier_prices",{title:"Un fournisseur est devenu moins cher",description:`${simulation}Pour « ${supplier.product_name} », « ${supplier.supplier_name} » revient à ${current.toFixed(2)} € port inclus, contre ${other.toFixed(2)} € chez « ${supplier.competitor_name} ». Vérifie le fournisseur sélectionné avant la prochaine commande.`,color:isSimulated?0xf0b232:0x57f287,fields:[{name:"Produit",value:supplier.product_name,inline:false},{name:"Fournisseur le moins cher",value:`${supplier.supplier_name} · ${current.toFixed(2)} €`,inline:true},{name:"Autre fournisseur",value:`${supplier.competitor_name} · ${other.toFixed(2)} €`,inline:true}]});
+  const delivered=await sendDiscordAlert(userId,"supplier_prices",{title:"Un fournisseur est devenu moins cher",description:`${simulation}Pour « ${supplier.product_name} », « ${cheaper} » revient à ${cheaperTotal.toFixed(2)} € port inclus, contre ${expensiveTotal.toFixed(2)} € chez « ${expensive} ». Vérifie le fournisseur sélectionné avant la prochaine commande.`,color:isSimulated?0xf0b232:0x57f287,fields:[{name:"Produit",value:supplier.product_name,inline:false},{name:"Fournisseur le moins cher",value:`${cheaper} · ${cheaperTotal.toFixed(2)} €`,inline:true},{name:"Autre fournisseur",value:`${expensive} · ${expensiveTotal.toFixed(2)} €`,inline:true}]});
+  if(!delivered)console.warn(`Supplier price alert not delivered for shop ${shopId}, product ${productId}; verify the Discord webhook is enabled and supplier price alerts are checked.`);
 }
 
 router.post("/shops/:shopId/suppliers", async (req, res) => {
