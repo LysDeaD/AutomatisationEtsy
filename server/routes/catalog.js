@@ -534,6 +534,23 @@ router.post("/shops/:shopId/suppliers/lookup", requireApiActive, async (req, res
   }
 });
 
+async function alertSupplierBecameCheapest(userId, shopId, productId, supplierId, previousTotal) {
+  const result = await pool.query(`SELECT p.name AS product_name, f.name AS supplier_name, f.is_simulated,
+      f.item_price+f.shipping_price AS current_total, competitor.name AS competitor_name, competitor.total AS competitor_total
+    FROM suppliers f JOIN products p ON p.id=f.product_id
+    LEFT JOIN LATERAL (
+      SELECT other.name, other.item_price+other.shipping_price AS total, other.is_simulated AS competitor_is_simulated
+      FROM suppliers other WHERE other.product_id=f.product_id AND other.id<>f.id AND other.blocked=FALSE
+      ORDER BY other.item_price+other.shipping_price,other.id LIMIT 1
+    ) competitor ON TRUE
+    WHERE p.id=$1 AND p.shop_id=$2 AND f.id=$3 AND f.blocked=FALSE`, [productId,shopId,supplierId]);
+  if (!result.rowCount) return;
+  const supplier=result.rows[0],current=Number(supplier.current_total),other=Number(supplier.competitor_total);
+  if (!Number.isFinite(other) || current >= other-0.005 || (previousTotal!==null && Number(previousTotal)<other-0.005)) return;
+  const isSimulated=supplier.is_simulated||supplier.competitor_is_simulated,simulation=isSimulated?"Comparaison issue de la simulation AliExpress. ":"";
+  await sendDiscordAlert(userId,"supplier_prices",{title:"Un fournisseur est devenu moins cher",description:`${simulation}Pour « ${supplier.product_name} », « ${supplier.supplier_name} » revient à ${current.toFixed(2)} € port inclus, contre ${other.toFixed(2)} € chez « ${supplier.competitor_name} ». Vérifie le fournisseur sélectionné avant la prochaine commande.`,color:isSimulated?0xf0b232:0x57f287,fields:[{name:"Produit",value:supplier.product_name,inline:false},{name:"Fournisseur le moins cher",value:`${supplier.supplier_name} · ${current.toFixed(2)} €`,inline:true},{name:"Autre fournisseur",value:`${supplier.competitor_name} · ${other.toFixed(2)} €`,inline:true}]});
+}
+
 router.post("/shops/:shopId/suppliers", async (req, res) => {
   if (!asPositiveId(req.params.shopId)) return res.status(400).json({ error: "Invalid shop ID" });
   const productId = Number(req.body?.productId);
@@ -564,6 +581,7 @@ router.post("/shops/:shopId/suppliers", async (req, res) => {
     );
     await client.query("COMMIT");
     await logUserAction(req.user.id, `Fournisseur ajouté : « ${name} » pour « ${product.rows[0].name} » (${price.toFixed(2)} + ${shipping.toFixed(2)} de port).${simulated ? " Données simulées." : ""}`, req.params.shopId);
+    await alertSupplierBecameCheapest(req.user.id,req.params.shopId,productId,inserted.rows[0].id,null);
     res.status(201).json({ id: Number(inserted.rows[0].id) });
   } catch (error) {
     await client.query("ROLLBACK");
@@ -586,14 +604,17 @@ router.put("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
       (days !== null && (!asNonNegativeInt(days) || days > 365)) || !Number.isFinite(disputes) || disputes < 0 || disputes > 100 ||
       (url && !/^https:\/\//i.test(url)) || (image && !/^https:\/\//i.test(image))) return res.status(400).json({ error: "Invalid supplier fields" });
   try {
+    const previous=await pool.query(`SELECT f.item_price+f.shipping_price AS total FROM suppliers f JOIN products p ON p.id=f.product_id WHERE p.shop_id=$1 AND f.id=$2`,[req.params.shopId,req.params.supplierId]);
+    if(!previous.rowCount)return res.status(404).json({error:"Supplier not found"});
     const result = await pool.query(
       `UPDATE suppliers f SET name=$1, product_url=$2, image_url=$3, item_price=$4, shipping_price=$5,
          delivery_days=$6, dispute_percent=$7, blocked=$8, is_simulated=$9, market_data=$10::jsonb, updated_at=NOW()
-       FROM products p WHERE f.product_id=p.id AND p.shop_id=$11 AND f.id=$12 RETURNING f.id,f.name,p.name AS product_name`,
+       FROM products p WHERE f.product_id=p.id AND p.shop_id=$11 AND f.id=$12 RETURNING f.id,f.product_id,f.name,p.name AS product_name`,
       [name, url, image, price, shipping, days, disputes, blocked, simulated, JSON.stringify(marketData), req.params.shopId, req.params.supplierId]
     );
     if (!result.rowCount) return res.status(404).json({ error: "Supplier not found" });
     await logUserAction(req.user.id, `Fournisseur modifié : « ${result.rows[0].name} » pour « ${result.rows[0].product_name} » (${price.toFixed(2)} + ${shipping.toFixed(2)} de port).`, req.params.shopId);
+    await alertSupplierBecameCheapest(req.user.id,req.params.shopId,result.rows[0].product_id,req.params.supplierId,Number(previous.rows[0].total));
     res.json({ id: Number(result.rows[0].id) });
   } catch (error) {
     console.error("Update supplier failed:", error.message);
@@ -639,6 +660,31 @@ router.get("/shops/:shopId/order-progress-steps", async (req, res) => {
     const result = await pool.query("SELECT id,name,position,color FROM order_progress_steps WHERE shop_id=$1 ORDER BY position,id", [req.params.shopId]);
     res.json(result.rows);
   } catch (error) { console.error("Order progress steps read failed:", error.message); res.status(500).json({ error: "Impossible de lire les étapes de commandes." }); }
+});
+
+router.get("/shops/:shopId/order-progress-layout", async (req,res)=>{
+  try{
+    const [steps,layout]=await Promise.all([
+      pool.query("SELECT id FROM order_progress_steps WHERE shop_id=$1 ORDER BY position,id",[req.params.shopId]),
+      pool.query("SELECT stage_order FROM order_progress_layouts WHERE shop_id=$1",[req.params.shopId])
+    ]);
+    const valid=["problems",...steps.rows.map(step=>`step:${step.id}`)],saved=Array.isArray(layout.rows[0]?.stage_order)?layout.rows[0].stage_order:[];
+    const stageOrder=[...saved.filter(key=>valid.includes(key)),...valid.filter(key=>!saved.includes(key))];
+    res.json({stageOrder});
+  }catch(error){console.error("Order progress layout read failed:",error.message);res.status(500).json({error:"Impossible de lire l’ordre des catégories."})}
+});
+
+router.put("/shops/:shopId/order-progress-layout", async (req,res)=>{
+  const stageOrder=req.body?.stageOrder;
+  if(!Array.isArray(stageOrder)||stageOrder.length>6||stageOrder.some(key=>typeof key!=="string"||!(key==="problems"||/^step:\d+$/.test(key))))return res.status(400).json({error:"Ordre des catégories invalide."});
+  try{
+    const steps=await pool.query("SELECT id FROM order_progress_steps WHERE shop_id=$1 ORDER BY position,id",[req.params.shopId]);
+    const expected=["problems",...steps.rows.map(step=>`step:${step.id}`)];
+    if(stageOrder.length!==expected.length||new Set(stageOrder).size!==expected.length||expected.some(key=>!stageOrder.includes(key)))return res.status(400).json({error:"L’ordre doit contenir Problèmes et chaque catégorie personnalisée une seule fois."});
+    await pool.query(`INSERT INTO order_progress_layouts(shop_id,stage_order,updated_at) VALUES($1,$2::jsonb,NOW()) ON CONFLICT(shop_id) DO UPDATE SET stage_order=EXCLUDED.stage_order,updated_at=NOW()`,[req.params.shopId,JSON.stringify(stageOrder)]);
+    await logUserAction(req.user.id,"Ordre des catégories de commandes modifié.",req.params.shopId);
+    res.json({stageOrder});
+  }catch(error){console.error("Order progress layout update failed:",error.message);res.status(500).json({error:"Impossible d’enregistrer l’ordre des catégories."})}
 });
 
 router.post("/shops/:shopId/order-progress-steps", async (req, res) => {

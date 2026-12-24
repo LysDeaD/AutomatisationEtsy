@@ -1,7 +1,7 @@
 import { pool } from "./db/index.js";
 import { decryptSecret, encryptSecret } from "./secrets.js";
 
-const allowedEvents = new Set(["orders", "stock", "listings", "shipments", "errors"]);
+const allowedEvents = new Set(["orders", "stock", "listings", "shipments", "errors", "supplier_prices"]);
 
 export function parseDiscordWebhookUrl(value) {
   let url;
