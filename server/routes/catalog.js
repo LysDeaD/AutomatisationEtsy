@@ -7,6 +7,7 @@ import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyL
 import { requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
 import { sendDiscordAlert } from "../discord.js";
+import { syncSupplierPriceAlerts } from "../supplier-price-alerts.js";
 
 const router = Router();
 router.param("shopId", async (req, res, next, shopId) => {
@@ -534,26 +535,10 @@ router.post("/shops/:shopId/suppliers/lookup", requireApiActive, async (req, res
   }
 });
 
-async function alertSupplierBecameCheapest(userId, shopId, productId, supplierId, previousTotal) {
-  const result = await pool.query(`SELECT p.name AS product_name, f.name AS supplier_name, f.is_simulated,
-      f.item_price+f.shipping_price AS current_total, competitor.name AS competitor_name, competitor.total AS competitor_total
-    FROM suppliers f JOIN products p ON p.id=f.product_id
-    LEFT JOIN LATERAL (
-      SELECT other.name, other.item_price+other.shipping_price AS total, other.is_simulated AS competitor_is_simulated
-      FROM suppliers other WHERE other.product_id=f.product_id AND other.id<>f.id AND other.blocked=FALSE
-      ORDER BY other.item_price+other.shipping_price,other.id LIMIT 1
-    ) competitor ON TRUE
-    WHERE p.id=$1 AND p.shop_id=$2 AND f.id=$3 AND f.blocked=FALSE`, [productId,shopId,supplierId]);
-  if (!result.rowCount) return;
-  const supplier=result.rows[0],current=Number(supplier.current_total),other=Number(supplier.competitor_total);
-  if (!Number.isFinite(other)) return;
-  const previous=previousTotal===null?null:Number(previousTotal),nowCheaper=current<other-0.005,wasCheaper=previous!==null&&previous<other-0.005;
-  if(previous===null?!nowCheaper:nowCheaper===wasCheaper)return;
-  const cheaper=nowCheaper?supplier.supplier_name:supplier.competitor_name,expensive=nowCheaper?supplier.competitor_name:supplier.supplier_name,cheaperTotal=nowCheaper?current:other,expensiveTotal=nowCheaper?other:current;
-  const isSimulated=supplier.is_simulated||supplier.competitor_is_simulated,simulation=isSimulated?"Comparaison issue de la simulation AliExpress. ":"";
-  const delivered=await sendDiscordAlert(userId,"supplier_prices",{title:"Un fournisseur est devenu moins cher",description:`${simulation}Pour « ${supplier.product_name} », « ${cheaper} » revient à ${cheaperTotal.toFixed(2)} € port inclus, contre ${expensiveTotal.toFixed(2)} € chez « ${expensive} ». Vérifie le fournisseur sélectionné avant la prochaine commande.`,color:isSimulated?0xf0b232:0x57f287,fields:[{name:"Produit",value:supplier.product_name,inline:false},{name:"Fournisseur le moins cher",value:`${cheaper} · ${cheaperTotal.toFixed(2)} €`,inline:true},{name:"Autre fournisseur",value:`${expensive} · ${expensiveTotal.toFixed(2)} €`,inline:true}]});
-  if(!delivered)console.warn(`Supplier price alert not delivered for shop ${shopId}, product ${productId}; verify the Discord webhook is enabled and supplier price alerts are checked.`);
-}
+router.post("/shops/:shopId/supplier-price-alerts/refresh",async(req,res)=>{
+  if(!await syncSupplierPriceAlerts(req.user.id,req.params.shopId))return res.status(503).json({error:"Actualisation des alertes fournisseurs indisponible."});
+  res.json({ok:true});
+});
 
 router.post("/shops/:shopId/suppliers", async (req, res) => {
   if (!asPositiveId(req.params.shopId)) return res.status(400).json({ error: "Invalid shop ID" });
@@ -585,7 +570,7 @@ router.post("/shops/:shopId/suppliers", async (req, res) => {
     );
     await client.query("COMMIT");
     await logUserAction(req.user.id, `Fournisseur ajouté : « ${name} » pour « ${product.rows[0].name} » (${price.toFixed(2)} + ${shipping.toFixed(2)} de port).${simulated ? " Données simulées." : ""}`, req.params.shopId);
-    await alertSupplierBecameCheapest(req.user.id,req.params.shopId,productId,inserted.rows[0].id,null);
+    await syncSupplierPriceAlerts(req.user.id,req.params.shopId,productId);
     res.status(201).json({ id: Number(inserted.rows[0].id) });
   } catch (error) {
     await client.query("ROLLBACK");
@@ -618,7 +603,7 @@ router.put("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
     );
     if (!result.rowCount) return res.status(404).json({ error: "Supplier not found" });
     await logUserAction(req.user.id, `Fournisseur modifié : « ${result.rows[0].name} » pour « ${result.rows[0].product_name} » (${price.toFixed(2)} + ${shipping.toFixed(2)} de port).`, req.params.shopId);
-    await alertSupplierBecameCheapest(req.user.id,req.params.shopId,result.rows[0].product_id,req.params.supplierId,Number(previous.rows[0].total));
+    await syncSupplierPriceAlerts(req.user.id,req.params.shopId,result.rows[0].product_id);
     res.json({ id: Number(result.rows[0].id) });
   } catch (error) {
     console.error("Update supplier failed:", error.message);
@@ -636,6 +621,7 @@ router.post("/shops/:shopId/suppliers/:supplierId/select", async (req, res) => {
     );
     if (!result.rowCount) return res.status(404).json({ error: "Available supplier not found" });
     await logUserAction(req.user.id, `Fournisseur sélectionné pour « ${result.rows[0].product_name} » : « ${result.rows[0].supplier_name} ».`, req.params.shopId);
+    await syncSupplierPriceAlerts(req.user.id,req.params.shopId,result.rows[0].id);
     res.json({ ok: true });
   } catch (error) {
     console.error("Select supplier failed:", error.message);
@@ -647,11 +633,12 @@ router.delete("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
   if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.supplierId)) return res.status(400).json({ error: "Invalid shop or supplier ID" });
   try {
     const result = await pool.query(
-      `DELETE FROM suppliers f USING products p WHERE f.product_id=p.id AND p.shop_id=$1 AND f.id=$2 RETURNING f.id,f.name,p.name AS product_name`,
+      `DELETE FROM suppliers f USING products p WHERE f.product_id=p.id AND p.shop_id=$1 AND f.id=$2 RETURNING f.id,f.product_id,f.name,p.name AS product_name`,
       [req.params.shopId, req.params.supplierId]
     );
     if (!result.rowCount) return res.status(404).json({ error: "Supplier not found" });
     await logUserAction(req.user.id, `Fournisseur supprimé : « ${result.rows[0].name} » pour « ${result.rows[0].product_name} ».`, req.params.shopId);
+    await syncSupplierPriceAlerts(req.user.id,req.params.shopId,result.rows[0].product_id);
     res.status(204).end();
   } catch (error) {
     console.error("Delete supplier failed:", error.message);

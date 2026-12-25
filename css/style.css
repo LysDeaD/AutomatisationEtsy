@@ -263,6 +263,7 @@ td.empty{text-align:center;color:var(--text-dim);padding:28px}
 .order-stage-tab[draggable="true"]{cursor:grab}.order-stage-tab.is-dragging{opacity:.45;cursor:grabbing}.order-stage-drag{min-width:0!important;padding:0!important;background:transparent!important;color:var(--text-dim);font-size:14px;line-height:1}
 
 /* Page Alertes */
+[data-discord-options][hidden]{display:none!important}
 .al{margin:0}
 .al-block{margin-bottom:24px;min-width:0}
 .al h2{margin:0 0 10px;font-size:16px}

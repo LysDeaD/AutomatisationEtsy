@@ -364,12 +364,14 @@ function renderDiscordAlerts(){
     <section class="al-block"><div class="al-head"><h2>Notifications Discord</h2>${badge(stateLabel,stateTone)}</div>
       <div class="al-card">
         <label class="al-master"><span><strong>Envoyer les alertes sur Discord</strong><small>Uniquement pour ta boutique.</small></span><span class="toggle"><input type="checkbox" name="enabled" ${s.enabled?'checked':''}><span class="track"></span></span></label>
+        <div data-discord-options ${s.enabled?'':'hidden'}>
         <div class="al-row al-cols" aria-hidden="true"><span>Événement</span><span>Signaler</span><span>@ personnes</span><span>@ rôle</span></div>
         ${rows}
         <p class="al-hint">Les colonnes @ se débloquent après l’ajout d’un identifiant ci-dessous. Les alertes venant d’Etsy demandent aussi un abonnement dans le portail Etsy Webhooks.</p>
+        </div>
       </div>
     </section>
-    <div class="al-split">
+    <div class="al-split" data-discord-options ${s.enabled?'':'hidden'}>
       <section class="al-block"><h2>Salon de destination</h2><div class="al-card al-pad">
         ${s.error?`<p class="al-error" role="alert">${esc(s.error)}</p>`:''}
         <label for="discordWebhookUrl">URL du webhook<input id="discordWebhookUrl" name="webhookUrl" class="input-mini" type="password" autocomplete="new-password" placeholder="${s.configured?'Laisser vide pour garder l’actuel':'https://discord.com/api/webhooks/…'}" data-hook="Discord" value="${esc(hooks.Discord||'')}"></label>
@@ -628,7 +630,7 @@ function syncDiscordMentionControls(){
     row.querySelectorAll('[data-alert-mention]').forEach(input=>{input.disabled=!signal.checked||!(input.dataset.alertMention==='users'?users:role);if(input.disabled)input.checked=false});
   });
 }
-document.addEventListener('change',e=>{if(e.target.closest('#discordAlertForm'))syncDiscordMentionControls()});
+document.addEventListener('change',e=>{const form=e.target.closest('#discordAlertForm');if(!form)return;if(e.target.name==='enabled')form.querySelectorAll('[data-discord-options]').forEach(section=>section.hidden=!e.target.checked);syncDiscordMentionControls()});
 document.addEventListener('input',e=>{if(e.target.closest('#discordAlertForm'))syncDiscordMentionControls()});
 document.addEventListener('change',e=>{
   if(e.target.id==='etsyCreateTaxonomyId'){loadEtsyVariationProperties();return}
@@ -832,7 +834,7 @@ document.addEventListener('submit',async event=>{
     const mentionUsers=[1,2,3].map(index=>form.elements[`mentionUser${index}`].value.trim());
     const eventMentions=Object.fromEntries(alertKeys.map(key=>[key,{users:form.elements[`mentionUsers_${key}`].checked,role:form.elements[`mentionRole_${key}`].checked}]));
     button.disabled=true;status.textContent='Enregistrement du webhook Discord…';
-    try{const response=await fetch('/api/alerts/discord',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({webhookUrl:values.webhookUrl,enabled:form.elements.enabled.checked,events,mentionUsers:form.elements.mentionUsersEnabled.checked?mentionUsers:[],mentionRole:form.elements.mentionRoleEnabled.checked?form.elements.mentionRole.value.trim():'',mentionUsersEnabled:form.elements.mentionUsersEnabled.checked,mentionRoleEnabled:form.elements.mentionRoleEnabled.checked,eventMentions})}),result=await response.json();if(!response.ok)throw Error(result.error||'Enregistrement impossible.');hooks.Discord='';discordAlertState={loaded:true,loading:false,configured:true,enabled:result.enabled,events:result.events,mentionUsers:result.mentionUsers||[],mentionRole:result.mentionRole||'',mentionUsersEnabled:Boolean(result.mentionUsersEnabled),mentionRoleEnabled:Boolean(result.mentionRoleEnabled),eventMentions:result.eventMentions||{}};draw();$('alertTestStatus').textContent='Configuration Discord enregistrée et chiffrée.'}
+    try{const response=await fetch('/api/alerts/discord',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({webhookUrl:values.webhookUrl,enabled:form.elements.enabled.checked,events,mentionUsers:form.elements.mentionUsersEnabled.checked?mentionUsers:[],mentionRole:form.elements.mentionRoleEnabled.checked?form.elements.mentionRole.value.trim():'',mentionUsersEnabled:form.elements.mentionUsersEnabled.checked,mentionRoleEnabled:form.elements.mentionRoleEnabled.checked,eventMentions})}),result=await response.json();if(!response.ok)throw Error(result.error||'Enregistrement impossible.');hooks.Discord='';discordAlertState={loaded:true,loading:false,configured:true,enabled:result.enabled,events:result.events,mentionUsers:result.mentionUsers||[],mentionRole:result.mentionRole||'',mentionUsersEnabled:Boolean(result.mentionUsersEnabled),mentionRoleEnabled:Boolean(result.mentionRoleEnabled),eventMentions:result.eventMentions||{}};draw();$('alertTestStatus').textContent='Configuration Discord enregistrée et chiffrée.';if(result.enabled&&activeShopId)void fetch(`/api/shops/${activeShopId}/supplier-price-alerts/refresh`,{method:'POST'}).catch(()=>{})}
     catch(error){status.textContent=error.message;button.disabled=false}
     return;
   }
@@ -976,6 +978,7 @@ async function loadLiveSuppliers(){
   const result=await response.json();
   if(!response.ok)throw new Error(result.error||'Chargement des fournisseurs impossible');
   D.four=result.map(f=>({id:Number(f.id),productId:Number(f.product_id),produit:f.produit,nom:f.nom,prix:Number(f.prix),port:Number(f.port),jours:f.jours===null?null:Number(f.jours),bloque:f.bloque,url:f.url||'',img:f.img||'',hist:[Number(f.prix)],lit:Number(f.lit||0),selected:f.selected,simulated:Boolean(f.simulated),marketData:f.market_data||[]}));
+  void fetch(`/api/shops/${activeShopId}/supplier-price-alerts/refresh`,{method:'POST'}).then(response=>{if(!response.ok)console.warn('Actualisation des alertes fournisseurs indisponible.')}).catch(()=>{});
 }
 function showShopSetup(){
   $('main').innerHTML=`<div class="card"><h2>Connecter Etsy ou créer une boutique</h2><p class="note">Connecte ta boutique Etsy pour importer ses fiches et ses commandes.</p><p><button id="etsyConnectSetup" class="btn primary" type="button">Connecter Etsy</button></p><p class="note">Tu peux aussi créer une boutique manuellement ci-dessous.</p><form id="shopSetupForm"><p><label>Nom de la boutique<br><input name="name" class="input-mini" maxlength="120" required placeholder="Ex. Ma boutique Etsy"></label></p><p><label>Plateforme<br><select name="platform" class="input-mini"><option value="etsy">Etsy</option><option value="manual">Autre / manuel</option></select></label></p><button class="btn primary" type="submit">Créer la boutique</button><p id="shopSetupError" class="note" role="alert"></p></form></div>`;
