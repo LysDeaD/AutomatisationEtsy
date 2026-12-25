@@ -121,7 +121,7 @@ function allShopRevenueChart() {
   let position=0;
   const gradient=rows.map((row,i)=>{const start=position;position+=row[1]/total*100;return colors[i%colors.length]+' '+start+'% '+position+'%'}).join(',');
   return selector+'<div class="card chart-layout"><div class="pie" role="img" aria-label="Camembert du chiffre d’affaires Etsy brut posté par commande" style="background:conic-gradient('+gradient+')"></div><div><h3>CA brut posté par commande</h3>'+
-    table(['Produit(s) de la commande','CA brut posté','Part'],rows.map(([label,amount])=>[esc(label),financeMoney(amount*100,orderStatsCurrency),(amount/total*100).toFixed(1)+' %']))+
+    table(['Produit(s) de la commande','CA brut posté','Part'],rows.map(([label,amount],i)=>['<i style="background:'+colors[i%colors.length]+'" aria-hidden="true"></i>'+esc(label),financeMoney(amount*100,orderStatsCurrency),(amount/total*100).toFixed(1)+' %']))+
     '<p class="note">Les paiements Etsy sont au niveau de la commande. Les commandes contenant plusieurs produits restent regroupées ensemble.</p></div></div>';
 }
 function orderCountryChart(orders) {
