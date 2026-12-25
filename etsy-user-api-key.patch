@@ -1,0 +1,443 @@
+diff --git a/README.md b/README.md
+index 2d10f1d..23e1fee 100644
+--- a/README.md
++++ b/README.md
+@@ -13,7 +13,9 @@ Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto'
+ 
+ ## Neon schema
+ 
+-Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, `007_user_integrations.sql`, `008_supplier_market_data.sql`, `009_etsy_sales_by_listing.sql`, `010_etsy_views_audit.sql`, `011_order_workflow.sql`, `012_etsy_webhook_inventory.sql`, `013_etsy_listing_images.sql`, `014_user_api_pause.sql`, `015_audit_shop_reference.sql`, then `016_site_administrator.sql`, `017_order_purchase_date.sql`, `018_discord_alerts.sql`, `019_order_progress_steps.sql`, `020_order_builtin_progress.sql`, and `021_order_stage_colors.sql`.
++Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, `007_user_integrations.sql`, `008_supplier_market_data.sql`, `009_etsy_sales_by_listing.sql`, `010_etsy_views_audit.sql`, `011_order_workflow.sql`, `012_etsy_webhook_inventory.sql`, `013_etsy_listing_images.sql`, `014_user_api_pause.sql`, `015_audit_shop_reference.sql`, `016_site_administrator.sql`, `017_order_purchase_date.sql`, `018_discord_alerts.sql`, `019_order_progress_steps.sql`, `020_order_builtin_progress.sql`, `021_order_stage_colors.sql`, `022_order_progress_layout.sql`, `023_supplier_price_alerts.sql`, `024_etsy_order_insights.sql`, and `025_etsy_user_credentials.sql`.
++
++Migration `025_etsy_user_credentials.sql` allows the `user_integrations` table to store a per-account Etsy app key alongside the existing AliExpress and Discord entries. Run it before using the per-user Etsy connection described below.
+ 
+ Migration `005_user_accounts.sql` creates the user-account table and adds an optional owner reference to shops. Existing shops remain unassigned until the account migration step assigns them. Do not remove the legacy admin login yet; multi-user login and ownership checks are introduced in following steps.
+ 
+@@ -39,11 +41,13 @@ Migration `016_site_administrator.sql` grants site administration to the oldest
+ 
+ ## Etsy connection and listing sync
+ 
+-Register this exact callback URL in the Etsy Developer Portal:
++Each user brings their own Etsy app instead of sharing one app for the whole site. In **Connexions API**, every account pastes the keystring (API key) and shared secret of an Etsy app they created themselves in the Etsy Developer Portal; credentials are encrypted with `USER_SECRETS_ENCRYPTION_KEY` before storage and are never shown again after saving (same mechanism as the AliExpress credentials below). **Connecter Etsy** is unavailable until that account has saved its own key; attempting it without one redirects back to the app with a message pointing to Connexions API.
++
++In that same Etsy app, register this exact callback URL (identical for every user, since the site, not the user, hosts the callback):
+ 
+ `https://automatisation-etsy.onrender.com/api/etsy/callback`
+ 
+-Set `ETSY_KEYSTRING`, `ETSY_SHARED_SECRET`, and `ETSY_REDIRECT_URI` in Render. Generate `ETSY_TOKEN_ENCRYPTION_KEY` with Node.js using `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`. After authorizing Etsy, use **Synchroniser Etsy** to import active listings into Neon. The integration requests shop/listing read and write scopes plus transaction read/write scopes so it can import orders, submit tracking, and edit stock. Etsy tokens are encrypted before storage. Existing Etsy connections must be reauthorized once to grant the new `listings_w` permission before restocking from this site.
++Set `ETSY_REDIRECT_URI` in Render to that same URL. Generate `ETSY_TOKEN_ENCRYPTION_KEY` with Node.js using `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`; this key only encrypts OAuth tokens at rest in Neon and is unrelated to any user's Etsy app credentials, so it stays a single Render environment variable for the whole site. `ETSY_KEYSTRING` and `ETSY_SHARED_SECRET` are no longer used and can be removed from Render. After authorizing Etsy, use **Synchroniser Etsy** to import active listings into Neon. The integration requests shop/listing read and write scopes plus transaction read/write scopes so it can import orders, submit tracking, and edit stock. Etsy tokens are encrypted before storage. Existing Etsy connections must be reauthorized once to grant the new `listings_w` permission before restocking from this site.
+ 
+ ## Connected screen
+ 
+@@ -59,7 +63,7 @@ Order synchronization uses the Etsy `transactions_r` permission. If the current
+ 
+ ## Etsy delivery webhook
+ 
+-Create Etsy webhooks with this callback URL: https://automatisation-etsy.onrender.com/api/etsy/webhook. Subscribe to `order.paid`, `order.shipped`, `order.delivered`, `order.canceled`, `listing.created`, `listing.updated`, `listing.deleted`, `inventory.created`, `inventory.updated`, `inventory.deleted`, and `inventory.out_of_stock`. If Etsy gives you one signing secret for all these events, keep that single value in Render as `ETSY_WEBHOOK_SECRET`; no additional secret variable is needed. The endpoint validates signatures and timestamps. Order events update order status; listing events update listing details or mark deleted listings; inventory events update product stock. Apply migrations `012_etsy_webhook_inventory.sql` and `013_etsy_listing_images.sql` in Neon before deploying these changes. Etsy's webhook portal can send test events and shows delivery attempts.
++Each user can create webhooks in their own Etsy app, all pointing to this single callback URL: https://automatisation-etsy.onrender.com/api/etsy/webhook. Subscribe to `order.paid`, `order.shipped`, `order.delivered`, `order.canceled`, `listing.created`, `listing.updated`, `listing.deleted`, `inventory.created`, `inventory.updated`, `inventory.deleted`, and `inventory.out_of_stock`. Paste that app's signing secret into the optional "Secret de webhook" field in Connexions API, next to the keystring and shared secret; the endpoint looks up the shop in the payload, resolves its owner, and verifies the signature with that account's own secret. Accounts that have not set a per-account webhook secret fall back to the site-wide `ETSY_WEBHOOK_SECRET` (or `ETSY_WEBHOOK_SECRETS` for several comma-separated values) in Render, kept only for backward compatibility during the move to per-user Etsy apps. The endpoint validates signatures and timestamps. Order events update order status; listing events update listing details or mark deleted listings; inventory events update product stock. Apply migrations `012_etsy_webhook_inventory.sql`, `013_etsy_listing_images.sql`, and `025_etsy_user_credentials.sql` in Neon before deploying these changes. Etsy's webhook portal can send test events and shows delivery attempts.
+ 
+ ## Discord alerts
+ 
+diff --git a/js/app.js b/js/app.js
+index cb67619..7c5f475 100644
+--- a/js/app.js
++++ b/js/app.js
+@@ -166,7 +166,7 @@ products:['Produits',renderProducts],
+ analytics:['Analytics',()=>orderInsightsAnalytics(D.cmd)+sec('Paiements Etsy · 12 derniers mois')+financeKpis()+sec('Données Etsy synchronisées')+`<div class="grid grid-4">${kpi('Annonces',D.prod.length,'text','products')}${kpi('Vues cumulées',D.prod.reduce((n,p)=>n+(Number(p.vues)||0),0),'text','products')}${kpi('Unités vendues',D.prod.reduce((n,p)=>n+productUnitsSold(p),0),'text','products')}${kpi('Marge nette finale estimée',financeReconciliationMetric('profit'),'text','finance')}</div>`+financeReconciliationNote()+table(['Produit','Vues cumulées','Unités vendues','Montant des reçus Etsy'],D.prod.map(p=>[esc(p.nom),p.vues??'—',p.ventes,eur(D.cmd.filter(o=>o.produit==p.nom).reduce((n,o)=>n+(Number(o.montant)||0),0))]))+`<p class="note">Les paiements de commandes sont ajustés avec les remboursements. Les vues sont cumulées, pas quotidiennes.</p>`],
+ alerts:['Alertes',renderDiscordAlerts],
+ admin:['Administration',()=>sec('Mon journal d’activité')+`<div id="personalAuditContent">Chargement…</div>`+(siteAdmin?sec('État global du site',0,B('Actualiser','adminRefresh'))+`<div id="siteAdminOverview" class="grid grid-3"><div class="card">Chargement…</div></div>`+sec('Gestion des utilisateurs')+`<div id="siteAdminUsers"></div>`+sec('Journal global du site')+`<div id="auditContent">Chargement…</div>`:'')]};
+-V.integrations=['Connexions API',()=>sec('AliExpress — identifiants du compte')+`<div class="card"><p id="aliSettingsState" class="note">Vérification de la configuration…</p><p>Les identifiants seront chiffrés avant leur enregistrement. Ils ne seront plus affichés après sauvegarde.</p><label>App Key<br><input id="aliAppKey" class="input-mini" autocomplete="off"></label><p><label>App Secret<br><input id="aliAppSecret" class="input-mini" type="password" autocomplete="new-password"></label></p><p><label>Access Token<br><input id="aliAccessToken" class="input-mini" type="password" autocomplete="new-password"></label></p><p><button class="btn primary" data-a="saveAliSettings">Enregistrer les identifiants</button> <button class="btn" data-a="deleteAliSettings">Supprimer ma configuration</button></p><p class="note">Laisse les champs vides tant que tu veux utiliser le mode simulation.</p></div>`];
++V.integrations=['Connexions API',()=>sec('Etsy — clé API de ton application')+`<div class="card"><p id="etsyKeySettingsState" class="note">Vérification de la configuration…</p><p>Crée d’abord une application sur le <a href="https://www.etsy.com/developers/your-account" target="_blank" rel="noopener">portail développeur Etsy</a>, puis colle ici son keystring (clé API) et son shared secret. Ils seront chiffrés avant leur enregistrement et ne seront plus affichés après sauvegarde. Tant qu’ils ne sont pas enregistrés, « Connecter Etsy » restera impossible.</p><label>Keystring (clé API)<br><input id="etsyKeystring" class="input-mini" autocomplete="off"></label><p><label>Shared secret<br><input id="etsySharedSecret" class="input-mini" type="password" autocomplete="new-password"></label></p><p><label>Secret de webhook (facultatif)<br><input id="etsyWebhookSecret" class="input-mini" type="password" autocomplete="new-password"></label></p><p class="note">Le secret de webhook vient de l’écran de souscription aux notifications dans ton application Etsy; laisse-le vide si tu n’utilises pas les webhooks.</p><p><button class="btn primary" data-a="saveEtsyKeySettings">Enregistrer la clé</button> <button class="btn" data-a="deleteEtsyKeySettings">Supprimer ma clé</button></p></div>`+sec('AliExpress — identifiants du compte')+`<div class="card"><p id="aliSettingsState" class="note">Vérification de la configuration…</p><p>Les identifiants seront chiffrés avant leur enregistrement. Ils ne seront plus affichés après sauvegarde.</p><label>App Key<br><input id="aliAppKey" class="input-mini" autocomplete="off"></label><p><label>App Secret<br><input id="aliAppSecret" class="input-mini" type="password" autocomplete="new-password"></label></p><p><label>Access Token<br><input id="aliAccessToken" class="input-mini" type="password" autocomplete="new-password"></label></p><p><button class="btn primary" data-a="saveAliSettings">Enregistrer les identifiants</button> <button class="btn" data-a="deleteAliSettings">Supprimer ma configuration</button></p><p class="note">Laisse les champs vides tant que tu veux utiliser le mode simulation.</p></div>`];
+ let etsyShopSettingsState={shopId:null,loading:false,data:null,error:''};
+ V.shopSettings=['Gestion de la boutique',()=>{
+   if(etsyShopSettingsState.shopId!==activeShopId||etsyShopSettingsState.loading)return `<div class="card"><p class="note" role="status">Lecture des réglages de la boutique Etsy…</p></div>`;
+@@ -450,7 +450,7 @@ function renderProducts(){
+ document.addEventListener('input',e=>{if(e.target.id==='productsSearch'){productSearch=e.target.value;$('productsGrid').innerHTML=productCards()}});
+ document.addEventListener('change',e=>{if(e.target.id==='productsSort'){productSort=e.target.value;$('productsGrid').innerHTML=productCards()}});
+ 
+-function draw(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.v==view));$('title').textContent=V[view][0];$('pageHelp').textContent=pageHelp[view]||'';$('main').innerHTML=allShopsMode?renderAllShopsView():etsyPageShortcut(view)+V[view][1]();$('pauseBtn').textContent=paused?'API en pause · Reprendre':'API actives · Mettre en pause';$('pauseBtn').setAttribute('aria-pressed',String(paused));$('pauseBtn').title=paused?'Les appels Etsy et AliExpress sont suspendus pour ce compte.':'Les appels Etsy et AliExpress sont actifs pour ce compte.';$('etsyConnect').disabled=paused;$('etsySync').disabled=paused;$('etsyOrdersSync').disabled=paused;storeSwitch();if(allShopsMode){$('etsyConnect').hidden=true;$('etsySync').hidden=true;$('etsyOrdersSync').hidden=true;$('pauseBtn').hidden=true;$('etsyStatus').textContent='Toutes les boutiques · consultation';$('appSubtitle').textContent='Données regroupées des boutiques connectées';ensureAllShopFinance();if(view==='admin')loadSiteAdmin();if(view==='integrations')loadAliSettings();return}if(['overview','analytics'].includes(view)&&activeShopId&&financeDataPeriod!=='365'&&!financeLoading)void loadEtsyFinanceData('365',{silent:true});if(['productDetail','editProduct'].includes(view)){const product=D.prod.find(item=>Number(item.id)===Number(selectedProductId));if(product?.etsyListingId)loadEtsyProductDetails(product);if(view==='editProduct')void initializeEtsyEditForm()}if(view==='integrations')loadAliSettings();if(view==='shopSettings')void loadEtsyShopSettings();if(view==='alerts')void loadDiscordAlertSettings();if(view==='admin')loadSiteAdmin();if(view==='createProduct')loadEtsyListingOptionsForForm()}
++function draw(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.v==view));$('title').textContent=V[view][0];$('pageHelp').textContent=pageHelp[view]||'';$('main').innerHTML=allShopsMode?renderAllShopsView():etsyPageShortcut(view)+V[view][1]();$('pauseBtn').textContent=paused?'API en pause · Reprendre':'API actives · Mettre en pause';$('pauseBtn').setAttribute('aria-pressed',String(paused));$('pauseBtn').title=paused?'Les appels Etsy et AliExpress sont suspendus pour ce compte.':'Les appels Etsy et AliExpress sont actifs pour ce compte.';$('etsyConnect').disabled=paused;$('etsySync').disabled=paused;$('etsyOrdersSync').disabled=paused;storeSwitch();if(allShopsMode){$('etsyConnect').hidden=true;$('etsySync').hidden=true;$('etsyOrdersSync').hidden=true;$('pauseBtn').hidden=true;$('etsyStatus').textContent='Toutes les boutiques · consultation';$('appSubtitle').textContent='Données regroupées des boutiques connectées';ensureAllShopFinance();if(view==='admin')loadSiteAdmin();if(view==='integrations'){loadAliSettings();loadEtsyKeySettings();}return}if(['overview','analytics'].includes(view)&&activeShopId&&financeDataPeriod!=='365'&&!financeLoading)void loadEtsyFinanceData('365',{silent:true});if(['productDetail','editProduct'].includes(view)){const product=D.prod.find(item=>Number(item.id)===Number(selectedProductId));if(product?.etsyListingId)loadEtsyProductDetails(product);if(view==='editProduct')void initializeEtsyEditForm()}if(view==='integrations'){loadAliSettings();loadEtsyKeySettings();}if(view==='shopSettings')void loadEtsyShopSettings();if(view==='alerts')void loadDiscordAlertSettings();if(view==='admin')loadSiteAdmin();if(view==='createProduct')loadEtsyListingOptionsForForm()}
+ const drawBeforeOrderToolbar=draw;
+ draw=function(){drawBeforeOrderToolbar();$('etsyOrdersSync').hidden=allShopsMode||!(view==='orders'&&etsyOrderSyncAvailable);if(view==='addproduct')updateAdvisorPromptPreview()};
+ async function initializeApiPause(){const response=await fetch('/api/automation/api-pause');const result=await response.json();if(!response.ok)throw Error(result.error||'État des API indisponible');paused=Boolean(result.paused)}
+@@ -492,6 +492,7 @@ function uptimeRobotCard(state){
+   return `<div class="card"><div class="label">UptimeRobot</div><div class="value">${badge(label,tone)}</div><p class="note">${state.up} en ligne · ${state.down} en panne · ${state.paused} en pause</p>${table(['Moniteur','Adresse','État'],rows)}</div>`;
+ }
+ async function loadAliSettings(){const state=$('aliSettingsState');try{const r=await fetch('/api/integrations/aliexpress'),d=await r.json();if(!r.ok)throw Error(d.error||'État indisponible');state.textContent=d.configured?'Identifiants AliExpress enregistrés pour ce compte.':'Aucun identifiant enregistré : la recherche utilisera la simulation.'}catch(e){state.textContent=e.message}}
++async function loadEtsyKeySettings(){const state=$('etsyKeySettingsState');if(!state)return;try{const r=await fetch('/api/integrations/etsy'),d=await r.json();if(!r.ok)throw Error(d.error||'État indisponible');state.textContent=d.configured?'Clé API Etsy enregistrée pour ce compte. Tu peux connecter ta boutique.':'Aucune clé enregistrée : ajoute d’abord ta propre application Etsy ci-dessus.'}catch(e){state.textContent=e.message}}
+ async function loadDiscordAlertSettings(force=false){if(discordAlertState.loading||discordAlertState.loaded&&!force)return;discordAlertState.loading=true;if(view==='alerts')draw();try{const response=await fetch('/api/alerts/discord'),result=await response.json();if(!response.ok)throw Error(result.error||'Configuration Discord indisponible.');discordAlertState={loaded:true,loading:false,configured:Boolean(result.configured),enabled:Boolean(result.enabled),events:result.events||{},mentionUsers:result.mentionUsers||[],mentionRole:result.mentionRole||'',mentionUsersEnabled:Boolean(result.mentionUsersEnabled),mentionRoleEnabled:Boolean(result.mentionRoleEnabled),eventMentions:result.eventMentions||{}}}catch(error){discordAlertState={loaded:true,loading:false,configured:false,enabled:false,events:{},mentionUsers:[],mentionRole:'',mentionUsersEnabled:false,mentionRoleEnabled:false,eventMentions:{},error:error.message}}if(view==='alerts')draw()}
+ async function loadEtsyShopSettings(force=false){
+   const shopId=activeShopId;
+@@ -779,6 +780,9 @@ if(a==='restockEtsy'){
+ if(a==='saveAliSettings'||a==='deleteAliSettings'){
+   try{const response=await fetch('/api/integrations/aliexpress',{method:a==='saveAliSettings'?'PUT':'DELETE',headers:{'Content-Type':'application/json'},body:a==='saveAliSettings'?JSON.stringify({appKey:$('aliAppKey').value,appSecret:$('aliAppSecret').value,accessToken:$('aliAccessToken').value}):undefined});const result=await response.json();if(!response.ok)throw Error(result.error||'Échec de la configuration');$('aliAppKey').value='';$('aliAppSecret').value='';$('aliAccessToken').value='';await loadAliSettings();alert(a==='saveAliSettings'?'Identifiants enregistrés et chiffrés pour ce compte.':'Configuration AliExpress supprimée.');}catch(error){alert(error.message)}return;
+ }
++if(a==='saveEtsyKeySettings'||a==='deleteEtsyKeySettings'){
++  try{const response=await fetch('/api/integrations/etsy',{method:a==='saveEtsyKeySettings'?'PUT':'DELETE',headers:{'Content-Type':'application/json'},body:a==='saveEtsyKeySettings'?JSON.stringify({keystring:$('etsyKeystring').value,sharedSecret:$('etsySharedSecret').value,webhookSecret:$('etsyWebhookSecret').value}):undefined});const result=await response.json();if(!response.ok)throw Error(result.error||'Échec de la configuration');$('etsyKeystring').value='';$('etsySharedSecret').value='';$('etsyWebhookSecret').value='';await loadEtsyKeySettings();alert(a==='saveEtsyKeySettings'?'Clé API Etsy enregistrée et chiffrée pour ce compte.':'Clé API Etsy supprimée.');}catch(error){alert(error.message)}return;
++}
+ if(a=='edit')return form(k,+i);
+ if(a=='close')return $('dlg').close();
+ if(a==='lookupAli'){
+@@ -1151,6 +1155,11 @@ $('etsyOrdersSync').addEventListener('click',async event=>{
+       await initializeApiPause();await initializeCatalog();await initializeEtsyStatus();layout.hidden=false;
+       setInterval(async()=>{if(document.hidden||layout.hidden)return;try{const response=await fetch('/api/automation/api-pause'),result=await response.json();if(response.ok&&paused!==Boolean(result.paused)){paused=Boolean(result.paused);draw()}}catch{}},15000);
+       const params=new URLSearchParams(location.search);
++      if(params.get('etsy')==='key-missing'){
++        history.replaceState(null,'',location.pathname);
++        alert('Ajoute d’abord ta clé API Etsy (keystring et shared secret) dans « Connexions API » avant de connecter une boutique.');
++        goto('integrations');
++      }
+       if(params.get('etsy')==='connected'){
+         history.replaceState(null,'',location.pathname);
+         if(activeShopId&&confirm('Boutique Etsy autorisée. Importer ses annonces et commandes maintenant ?')){
+diff --git a/server/db/migrations/025_etsy_user_credentials.sql b/server/db/migrations/025_etsy_user_credentials.sql
+new file mode 100644
+index 0000000..42f122a
+--- /dev/null
++++ b/server/db/migrations/025_etsy_user_credentials.sql
+@@ -0,0 +1,6 @@
++ALTER TABLE user_integrations
++  DROP CONSTRAINT IF EXISTS user_integrations_provider_check;
++
++ALTER TABLE user_integrations
++  ADD CONSTRAINT user_integrations_provider_check
++  CHECK (provider IN ('aliexpress', 'discord', 'etsy'));
+diff --git a/server/etsy/oauth.js b/server/etsy/oauth.js
+index c81c590..b248876 100644
+--- a/server/etsy/oauth.js
++++ b/server/etsy/oauth.js
+@@ -3,21 +3,48 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
+ import { pool } from "../db/index.js";
+ import { logUserAction } from "../audit.js";
+ import { sendDiscordAlert } from "../discord.js";
++import { decryptSecret } from "../secrets.js";
+ 
+ const API_BASE = "https://api.etsy.com/v3";
+ const AUTH_URL = "https://www.etsy.com/oauth/connect";
+ const TOKEN_URL = `${API_BASE}/public/oauth/token`;
+ const SCOPES = ["shops_r", "shops_w", "listings_r", "listings_w", "transactions_r", "transactions_w"];
+ 
+-function config() {
+-  const { ETSY_KEYSTRING, ETSY_SHARED_SECRET, ETSY_REDIRECT_URI, ETSY_TOKEN_ENCRYPTION_KEY } = process.env;
+-  if (!ETSY_KEYSTRING || !ETSY_SHARED_SECRET || !ETSY_REDIRECT_URI || !ETSY_TOKEN_ENCRYPTION_KEY) {
+-    throw new Error("Configure ETSY_KEYSTRING, ETSY_SHARED_SECRET, ETSY_REDIRECT_URI, and ETSY_TOKEN_ENCRYPTION_KEY");
++// Site-wide settings only: the callback URL registered in every user's own Etsy app
++// must point back here, and this key only encrypts OAuth tokens at rest in our own
++// database. The Etsy app credentials themselves (keystring/shared secret) are no
++// longer shared site-wide — each user supplies their own, see userEtsyCredentials().
++function siteConfig() {
++  const { ETSY_REDIRECT_URI, ETSY_TOKEN_ENCRYPTION_KEY } = process.env;
++  if (!ETSY_REDIRECT_URI || !ETSY_TOKEN_ENCRYPTION_KEY) {
++    throw new Error("Configure ETSY_REDIRECT_URI and ETSY_TOKEN_ENCRYPTION_KEY");
+   }
+   if (!ETSY_REDIRECT_URI.startsWith("https://")) throw new Error("ETSY_REDIRECT_URI must use HTTPS");
+   const key = Buffer.from(ETSY_TOKEN_ENCRYPTION_KEY, "base64url");
+   if (key.length !== 32) throw new Error("ETSY_TOKEN_ENCRYPTION_KEY must be 32 random bytes encoded as base64url");
+-  return { keystring: ETSY_KEYSTRING, sharedSecret: ETSY_SHARED_SECRET, redirectUri: ETSY_REDIRECT_URI, encryptionKey: key };
++  return { redirectUri: ETSY_REDIRECT_URI, encryptionKey: key };
++}
++
++// Each user pastes the keystring (API key) and shared secret of the Etsy app they
++// created themselves in the Etsy Developer Portal. Stored encrypted per account,
++// the same way AliExpress credentials are (see server/secrets.js).
++export async function userEtsyCredentials(userAccountId) {
++  const result = await pool.query(
++    "SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='etsy'",
++    [userAccountId]
++  );
++  if (!result.rowCount) throw new Error("Ajoute d’abord ta clé API Etsy (keystring) et ton shared secret dans Connexions API.");
++  const { keystring, sharedSecret, webhookSecret } = JSON.parse(decryptSecret(result.rows[0].credentials_encrypted));
++  if (!keystring || !sharedSecret) throw new Error("La clé API Etsy enregistrée est incomplète; ressaisis-la dans Connexions API.");
++  return { keystring, sharedSecret, webhookSecret: webhookSecret || null };
++}
++
++// Used only by the webhook route, before it knows whether this account has configured
++// anything: returns null instead of throwing when there is no Etsy key on file yet, so
++// the route can fall back to a site-wide ETSY_WEBHOOK_SECRET during a transition period.
++export async function userEtsyWebhookSecret(userAccountId) {
++  try { return (await userEtsyCredentials(userAccountId)).webhookSecret; }
++  catch { return null; }
+ }
+ 
+ function encryptToken(value, key) {
+@@ -28,15 +55,18 @@ function encryptToken(value, key) {
+ }
+ 
+ export function decryptToken(value) {
+-  const { encryptionKey } = config();
++  const { encryptionKey } = siteConfig();
+   const [iv, tag, body] = value.split(".").map(part => Buffer.from(part, "base64url"));
+   const decipher = createDecipheriv("aes-256-gcm", encryptionKey, iv);
+   decipher.setAuthTag(tag);
+   return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
+ }
+ 
+-async function etsyFetch(url, accessToken, options = {}) {
+-  const { keystring, sharedSecret } = config();
++// `auth` carries both the Etsy OAuth access token and the credentials of the Etsy
++// app it was issued by (that user's own keystring/shared secret), since Etsy
++// requires both on every call.
++async function etsyFetch(url, auth, options = {}) {
++  const { accessToken, keystring, sharedSecret } = auth;
+   const isFormBody = options.body instanceof URLSearchParams;
+   const isMultipartBody = typeof FormData !== "undefined" && options.body instanceof FormData;
+   const response = await fetch(url, {
+@@ -54,15 +84,15 @@ async function etsyFetch(url, accessToken, options = {}) {
+   return result;
+ }
+ 
+-export function buildAuthorizationUrl() {
+-  const { keystring, redirectUri } = config();
++export function buildAuthorizationUrl(credentials) {
++  const { redirectUri } = siteConfig();
+   const state = randomBytes(32).toString("base64url");
+   const verifier = randomBytes(32).toString("base64url");
+   const challenge = createHash("sha256").update(verifier).digest("base64url");
+   const url = new URL(AUTH_URL);
+   url.search = new URLSearchParams({
+     response_type: "code",
+-    client_id: keystring,
++    client_id: credentials.keystring,
+     redirect_uri: redirectUri,
+     scope: SCOPES.join(" "),
+     state,
+@@ -73,7 +103,8 @@ export function buildAuthorizationUrl() {
+ }
+ 
+ export async function beginAuthorization(userAccountId) {
+-  const flow = buildAuthorizationUrl();
++  const credentials = await userEtsyCredentials(userAccountId);
++  const flow = buildAuthorizationUrl(credentials);
+   await pool.query(
+     "INSERT INTO etsy_oauth_states (state, code_verifier, expires_at, user_account_id) VALUES ($1, $2, NOW() + INTERVAL '10 minutes', $3)",
+     [flow.state, flow.verifier, userAccountId]
+@@ -82,7 +113,7 @@ export async function beginAuthorization(userAccountId) {
+ }
+ 
+ export async function completeAuthorization(code, state) {
+-  const { keystring, redirectUri, encryptionKey } = config();
++  const { redirectUri, encryptionKey } = siteConfig();
+   const pending = await pool.query(
+     `SELECT u.api_paused FROM etsy_oauth_states x JOIN user_accounts u ON u.id=x.user_account_id
+      WHERE x.state=$1 AND x.expires_at>NOW()`, [state]
+@@ -96,13 +127,14 @@ export async function completeAuthorization(code, state) {
+   if (!consumed.rowCount) throw new Error("OAuth state is missing, expired, or already used");
+   const ownerId = consumed.rows[0].user_account_id;
+   if (!ownerId) throw new Error("OAuth state has no account owner; apply migration 006");
++  const credentials = await userEtsyCredentials(ownerId);
+ 
+   const tokenResponse = await fetch(TOKEN_URL, {
+     method: "POST",
+     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+     body: new URLSearchParams({
+       grant_type: "authorization_code",
+-      client_id: keystring,
++      client_id: credentials.keystring,
+       redirect_uri: redirectUri,
+       code,
+       code_verifier: consumed.rows[0].code_verifier,
+@@ -115,7 +147,7 @@ export async function completeAuthorization(code, state) {
+   const userId = tokens.access_token.split(".")[0];
+   if (!/^\d+$/.test(userId)) throw new Error("Etsy returned an invalid user ID");
+ 
+-  const userShops = await etsyFetch(`${API_BASE}/application/users/${userId}/shops`, tokens.access_token);
++  const userShops = await etsyFetch(`${API_BASE}/application/users/${userId}/shops`, { accessToken: tokens.access_token, ...credentials });
+   // Etsy's getShopByOwnerUserId endpoint returns one shop object, not a paginated results list.
+   const shops = Array.isArray(userShops.results)
+     ? userShops.results
+@@ -171,24 +203,27 @@ export async function completeAuthorization(code, state) {
+   }
+ }
+ 
++// Returns { accessToken, keystring, sharedSecret }: the OAuth token plus the
++// credentials of the Etsy app (that shop owner's own API key) it belongs to.
+ async function validAccessToken(shopId) {
+-  const { encryptionKey, keystring } = config();
++  const { encryptionKey } = siteConfig();
+   const found = await pool.query(
+-    `SELECT c.access_token_encrypted, c.refresh_token_encrypted, c.access_token_expires_at,u.api_paused
++    `SELECT c.access_token_encrypted, c.refresh_token_encrypted, c.access_token_expires_at,u.api_paused,s.owner_user_id
+      FROM etsy_connections c JOIN shops s ON s.id=c.shop_id
+      JOIN user_accounts u ON u.id=s.owner_user_id WHERE c.shop_id = $1`, [shopId]
+   );
+   if (!found.rowCount) throw new Error("Etsy shop is not connected");
+   const connection = found.rows[0];
+   if (connection.api_paused) throw new Error("Les connexions Etsy et AliExpress sont en pause pour ce compte.");
++  const credentials = await userEtsyCredentials(connection.owner_user_id);
+   if (new Date(connection.access_token_expires_at).getTime() > Date.now() + 60_000) {
+-    return decryptToken(connection.access_token_encrypted);
++    return { accessToken: decryptToken(connection.access_token_encrypted), ...credentials };
+   }
+   const refreshToken = decryptToken(connection.refresh_token_encrypted);
+   const response = await fetch(TOKEN_URL, {
+     method: "POST",
+     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+-    body: new URLSearchParams({ grant_type: "refresh_token", client_id: keystring, refresh_token: refreshToken }),
++    body: new URLSearchParams({ grant_type: "refresh_token", client_id: credentials.keystring, refresh_token: refreshToken }),
+   });
+   const tokens = await response.json().catch(() => ({}));
+   if (!response.ok || !tokens.access_token || !tokens.refresh_token) {
+@@ -201,7 +236,7 @@ async function validAccessToken(shopId) {
+     [encryptToken(tokens.access_token, encryptionKey), encryptToken(tokens.refresh_token, encryptionKey),
+      Number(tokens.expires_in) || 3600, shopId]
+   );
+-  return tokens.access_token;
++  return { accessToken: tokens.access_token, ...credentials };
+ }
+ 
+ function listingPrice(price) {
+@@ -625,6 +660,18 @@ export async function publishEtsyListing(shopId, listingId) {
+   return { state: "active", listingUrl: `https://www.etsy.com/listing/${listingId}` };
+ }
+ 
++// Looks up which account owns a given Etsy shop, from the shop_id Etsy puts in every
++// webhook payload. The webhook route uses this to verify the signature with that
++// owner's own webhook secret before trusting and processing the payload.
++export async function etsyShopOwner(externalShopId) {
++  if (!/^\d+$/.test(String(externalShopId || ""))) return null;
++  const result = await pool.query(
++    `SELECT s.owner_user_id FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
++     WHERE s.platform='etsy' AND s.external_shop_id=$1`, [String(externalShopId)]
++  );
++  return result.rowCount ? Number(result.rows[0].owner_user_id) : null;
++}
++
+ // Etsy sends notifications for individual objects. Fetch the authoritative current
+ // object instead of trusting the small webhook payload to contain every field.
+ export async function processEtsyWebhook(payload) {
+diff --git a/server/routes/api.js b/server/routes/api.js
+index 8511cf6..949aa05 100644
+--- a/server/routes/api.js
++++ b/server/routes/api.js
+@@ -33,12 +33,13 @@ router.use(requireAuth);
+ 
+ router.get("/site-admin/overview", requireSiteAdmin, async (_req, res) => {
+   try {
+-    const [users, shops, orders, etsy, ali] = await Promise.all([
++    const [users, shops, orders, etsy, ali, etsyKeys] = await Promise.all([
+       pool.query("SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE active)::int AS active, COUNT(*) FILTER (WHERE NOT active)::int AS disabled FROM user_accounts"),
+       pool.query("SELECT COUNT(*)::int AS total FROM shops"),
+       pool.query("SELECT COUNT(*)::int AS total FROM orders"),
+       pool.query("SELECT COUNT(*)::int AS total FROM etsy_connections"),
+-      pool.query("SELECT COUNT(*)::int AS total FROM user_integrations WHERE provider='aliexpress'")
++      pool.query("SELECT COUNT(*)::int AS total FROM user_integrations WHERE provider='aliexpress'"),
++      pool.query("SELECT COUNT(*)::int AS total FROM user_integrations WHERE provider='etsy'")
+     ]);
+     let uptimeRobot = { configured: false, status: "not_configured" };
+     const uptimeKey = process.env.UPTIMEROBOT_API_KEY;
+@@ -68,7 +69,7 @@ router.get("/site-admin/overview", requireSiteAdmin, async (_req, res) => {
+       database: { status: "connected", name: process.env.PGDATABASE || "Neon PostgreSQL" },
+       application: { status: "online", uptimeSeconds: Math.floor(process.uptime()), environment: process.env.NODE_ENV || "production" },
+       users: users.rows[0], shops: shops.rows[0].total, orders: orders.rows[0].total,
+-      connectedEtsyShops: etsy.rows[0].total, configuredAliExpressAccounts: ali.rows[0].total, uptimeRobot
++      connectedEtsyShops: etsy.rows[0].total, configuredAliExpressAccounts: ali.rows[0].total, configuredEtsyKeys: etsyKeys.rows[0].total, uptimeRobot
+     });
+   } catch (error) {
+     console.error("Site admin overview failed:", error.message);
+@@ -81,7 +82,8 @@ router.get("/site-admin/users", requireSiteAdmin, async (_req, res) => {
+       SELECT u.id,u.display_name,u.email,u.active,u.is_site_admin,u.api_paused,u.created_at,
+         (SELECT COUNT(*)::int FROM shops s WHERE s.owner_user_id=u.id) AS shops,
+         (SELECT COUNT(*)::int FROM shops s JOIN etsy_connections c ON c.shop_id=s.id WHERE s.owner_user_id=u.id) AS etsy_connected,
+-        EXISTS(SELECT 1 FROM user_integrations i WHERE i.user_account_id=u.id AND i.provider='aliexpress') AS aliexpress_configured
++        EXISTS(SELECT 1 FROM user_integrations i WHERE i.user_account_id=u.id AND i.provider='aliexpress') AS aliexpress_configured,
++        EXISTS(SELECT 1 FROM user_integrations i WHERE i.user_account_id=u.id AND i.provider='etsy') AS etsy_key_configured
+       FROM user_accounts u ORDER BY u.id`);
+     res.json(result.rows);
+   } catch (error) {
+@@ -153,6 +155,19 @@ router.put("/integrations/aliexpress", async (req, res) => {
+   catch(error){console.error("AliExpress settings save failed:",error.message);res.status(500).json({error:"Impossible d’enregistrer les identifiants chiffrés; vérifie la clé Render et la migration 007."});}
+ });
+ router.delete("/integrations/aliexpress", async (req,res)=>{try{const result=await pool.query("DELETE FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]);if(result.rowCount)await logUserAction(req.user.id,"Identifiants AliExpress supprimés.");res.json({ok:true});}catch(error){console.error("AliExpress settings delete failed:",error.message);res.status(500).json({error:"Suppression impossible"});}});
++
++router.get("/integrations/etsy", async (req, res) => {
++  try { const result=await pool.query("SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='etsy'",[req.user.id]); res.json({configured:Boolean(result.rowCount)}); }
++  catch(error){console.error("Etsy key settings read failed:",error.message);res.status(500).json({error:"Impossible de lire la configuration de la clé API Etsy"});}
++});
++router.put("/integrations/etsy", async (req, res) => {
++  const {keystring,sharedSecret,webhookSecret}=req.body||{};
++  if([keystring,sharedSecret].some(value=>typeof value!=="string"||!value.trim()||value.length>10000)) return res.status(400).json({error:"Renseigne la clé API Etsy (keystring) et le shared secret de ton application Etsy."});
++  if(webhookSecret!==undefined && webhookSecret!==""&&(typeof webhookSecret!=="string"||webhookSecret.length>10000)) return res.status(400).json({error:"Le secret de webhook Etsy n’est pas valide."});
++  try { const credentials_encrypted=encryptSecret(JSON.stringify({keystring:keystring.trim(),sharedSecret:sharedSecret.trim(),webhookSecret:webhookSecret&&webhookSecret.trim()?webhookSecret.trim():null})); await pool.query(`INSERT INTO user_integrations(user_account_id,provider,credentials_encrypted) VALUES($1,'etsy',$2) ON CONFLICT(user_account_id,provider) DO UPDATE SET credentials_encrypted=EXCLUDED.credentials_encrypted,updated_at=NOW()`,[req.user.id,credentials_encrypted]); await logUserAction(req.user.id,"Clé API Etsy enregistrée ou remplacée."); res.json({ok:true}); }
++  catch(error){console.error("Etsy key settings save failed:",error.message);res.status(error.code==="23514"?503:500).json({error:error.code==="23514"?"Applique la migration 025_etsy_user_credentials.sql dans Neon avant d’enregistrer la clé Etsy.":"Impossible d’enregistrer la clé chiffrée; vérifie USER_SECRETS_ENCRYPTION_KEY et la migration 007."});}
++});
++router.delete("/integrations/etsy", async (req,res)=>{try{const result=await pool.query("DELETE FROM user_integrations WHERE user_account_id=$1 AND provider='etsy'",[req.user.id]);if(result.rowCount)await logUserAction(req.user.id,"Clé API Etsy supprimée.");res.json({ok:true});}catch(error){console.error("Etsy key settings delete failed:",error.message);res.status(500).json({error:"Suppression impossible"});}});
+ router.get("/alerts/discord", async (req, res) => {
+   try {
+     const config = await getDiscordAlertConfig(req.user.id);
+diff --git a/server/routes/etsy.js b/server/routes/etsy.js
+index 914166d..27131c4 100644
+--- a/server/routes/etsy.js
++++ b/server/routes/etsy.js
+@@ -1,15 +1,30 @@
+ import { Router } from "express";
+ import { createHmac, timingSafeEqual } from "node:crypto";
+-import { beginAuthorization, completeAuthorization, connectedShops, syncAllConnectedShops, syncAllConnectedReceipts, processEtsyWebhook } from "../etsy/oauth.js";
++import { beginAuthorization, completeAuthorization, connectedShops, syncAllConnectedShops, syncAllConnectedReceipts, processEtsyWebhook, etsyShopOwner, userEtsyWebhookSecret } from "../etsy/oauth.js";
+ import { requireAuth, requireApiActive } from "../auth.js";
+ import { logUserAction } from "../audit.js";
+ import { sendDiscordAlert } from "../discord.js";
+ 
+ const router = Router();
+ 
++// userEtsyCredentials() throws these exact messages when this account has not
++// pasted its own Etsy app key yet (or pasted an incomplete one). Surface them as-is
++// instead of a generic sync-failed message, so an existing account whose Etsy
++// connection pre-dates per-user keys understands exactly what to do.
++function missingKeyMessage(error) {
++  return /clé API Etsy/.test(error.message) ? error.message : null;
++}
++
+ router.post("/webhook", async (req, res) => {
+-  const secrets = [process.env.ETSY_WEBHOOK_SECRET, process.env.ETSY_WEBHOOK_SECRETS]
+-    .filter(Boolean).flatMap(value => String(value).split(",")).map(value => value.trim()).filter(Boolean);
++  // Each user's own Etsy app signs its webhooks with its own secret, set alongside
++  // their keystring in Connexions API. The site-wide ETSY_WEBHOOK_SECRET(S) stay as a
++  // fallback for accounts that have not set a per-account webhook secret yet.
++  const ownerId = await etsyShopOwner(req.body?.shop_id).catch(() => null);
++  const ownerSecret = ownerId ? await userEtsyWebhookSecret(ownerId) : null;
++  const secrets = ownerSecret
++    ? [ownerSecret]
++    : [process.env.ETSY_WEBHOOK_SECRET, process.env.ETSY_WEBHOOK_SECRETS]
++        .filter(Boolean).flatMap(value => String(value).split(",")).map(value => value.trim()).filter(Boolean);
+   const webhookId = String(req.headers["webhook-id"] || "");
+   const timestamp = String(req.headers["webhook-timestamp"] || "");
+   const signatureHeader = String(req.headers["webhook-signature"] || "");
+@@ -64,7 +79,9 @@ router.get("/connect", requireAuth, requireApiActive, async (req, res) => {
+     res.redirect(await beginAuthorization(req.user.id));
+   } catch (error) {
+     console.error("Etsy OAuth start failed:", error.message);
+-    res.status(503).json({ error: "Etsy connection is not configured" });
++    // Most common cause: this account has not pasted its own Etsy app keystring and
++    // shared secret yet. Send them back to the app instead of a bare JSON error page.
++    res.redirect("/?etsy=key-missing");
+   }
+ });
+ 
+@@ -75,9 +92,10 @@ router.post("/sync", requireAuth, requireApiActive, async (req, res) => {
+     res.json({ synced });
+   } catch (error) {
+     console.error("Etsy listing sync failed:", error.message);
+-    await logUserAction(req.user.id, "Échec de la synchronisation des annonces Etsy.");
+-    await sendDiscordAlert(req.user.id, "errors", { title: "Échec de synchronisation des annonces Etsy", description: "La synchronisation des annonces a échoué. Ouvre l’application pour consulter l’erreur et relancer l’opération.", color: 0xed4245 });
+-    res.status(502).json({ error: "Could not synchronize Etsy listings" });
++    const keyMessage = missingKeyMessage(error);
++    await logUserAction(req.user.id, keyMessage ? `Échec de la synchronisation des annonces Etsy : ${keyMessage}` : "Échec de la synchronisation des annonces Etsy.");
++    if (!keyMessage) await sendDiscordAlert(req.user.id, "errors", { title: "Échec de synchronisation des annonces Etsy", description: "La synchronisation des annonces a échoué. Ouvre l’application pour consulter l’erreur et relancer l’opération.", color: 0xed4245 });
++    res.status(keyMessage ? 409 : 502).json({ error: keyMessage || "Could not synchronize Etsy listings" });
+   }
+ });
+ router.post("/orders/sync", requireAuth, requireApiActive, async (req, res) => {
+@@ -87,9 +105,10 @@ router.post("/orders/sync", requireAuth, requireApiActive, async (req, res) => {
+     res.json({ synced });
+   } catch (error) {
+     console.error("Etsy order sync failed:", error.message);
+-    await logUserAction(req.user.id, "Échec de la synchronisation des commandes Etsy.");
+-    await sendDiscordAlert(req.user.id, "errors", { title: "Échec de synchronisation des commandes Etsy", description: "La synchronisation des commandes a échoué. Ouvre l’application pour consulter l’erreur et relancer l’opération.", color: 0xed4245 });
+-    res.status(502).json({ error: error.message.includes("reconnected") ? error.message : "Could not synchronize Etsy orders" });
++    const keyMessage = missingKeyMessage(error);
++    await logUserAction(req.user.id, keyMessage ? `Échec de la synchronisation des commandes Etsy : ${keyMessage}` : "Échec de la synchronisation des commandes Etsy.");
++    if (!keyMessage) await sendDiscordAlert(req.user.id, "errors", { title: "Échec de synchronisation des commandes Etsy", description: "La synchronisation des commandes a échoué. Ouvre l’application pour consulter l’erreur et relancer l’opération.", color: 0xed4245 });
++    res.status(keyMessage ? 409 : 502).json({ error: keyMessage || (error.message.includes("reconnected") ? error.message : "Could not synchronize Etsy orders") });
+   }
+ });
+ router.get("/status", requireAuth, async (req, res) => {

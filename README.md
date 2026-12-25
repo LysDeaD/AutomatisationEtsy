@@ -13,7 +13,9 @@ Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto'
 
 ## Neon schema
 
-Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, `007_user_integrations.sql`, `008_supplier_market_data.sql`, `009_etsy_sales_by_listing.sql`, `010_etsy_views_audit.sql`, `011_order_workflow.sql`, `012_etsy_webhook_inventory.sql`, `013_etsy_listing_images.sql`, `014_user_api_pause.sql`, `015_audit_shop_reference.sql`, then `016_site_administrator.sql`, `017_order_purchase_date.sql`, `018_discord_alerts.sql`, `019_order_progress_steps.sql`, `020_order_builtin_progress.sql`, and `021_order_stage_colors.sql`.
+Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, `007_user_integrations.sql`, `008_supplier_market_data.sql`, `009_etsy_sales_by_listing.sql`, `010_etsy_views_audit.sql`, `011_order_workflow.sql`, `012_etsy_webhook_inventory.sql`, `013_etsy_listing_images.sql`, `014_user_api_pause.sql`, `015_audit_shop_reference.sql`, `016_site_administrator.sql`, `017_order_purchase_date.sql`, `018_discord_alerts.sql`, `019_order_progress_steps.sql`, `020_order_builtin_progress.sql`, `021_order_stage_colors.sql`, `022_order_progress_layout.sql`, `023_supplier_price_alerts.sql`, `024_etsy_order_insights.sql`, and `025_etsy_user_credentials.sql`.
+
+Migration `025_etsy_user_credentials.sql` allows the `user_integrations` table to store a per-account Etsy app key alongside the existing AliExpress and Discord entries. Run it before using the per-user Etsy connection described below.
 
 Migration `005_user_accounts.sql` creates the user-account table and adds an optional owner reference to shops. Existing shops remain unassigned until the account migration step assigns them. Do not remove the legacy admin login yet; multi-user login and ownership checks are introduced in following steps.
 
@@ -39,11 +41,13 @@ Migration `016_site_administrator.sql` grants site administration to the oldest 
 
 ## Etsy connection and listing sync
 
-Register this exact callback URL in the Etsy Developer Portal:
+Each user brings their own Etsy app instead of sharing one app for the whole site. In **Connexions API**, every account pastes the keystring (API key) and shared secret of an Etsy app they created themselves in the Etsy Developer Portal; credentials are encrypted with `USER_SECRETS_ENCRYPTION_KEY` before storage and are never shown again after saving (same mechanism as the AliExpress credentials below). **Connecter Etsy** is unavailable until that account has saved its own key; attempting it without one redirects back to the app with a message pointing to Connexions API.
+
+In that same Etsy app, register this exact callback URL (identical for every user, since the site, not the user, hosts the callback):
 
 `https://automatisation-etsy.onrender.com/api/etsy/callback`
 
-Set `ETSY_KEYSTRING`, `ETSY_SHARED_SECRET`, and `ETSY_REDIRECT_URI` in Render. Generate `ETSY_TOKEN_ENCRYPTION_KEY` with Node.js using `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`. After authorizing Etsy, use **Synchroniser Etsy** to import active listings into Neon. The integration requests shop/listing read and write scopes plus transaction read/write scopes so it can import orders, submit tracking, and edit stock. Etsy tokens are encrypted before storage. Existing Etsy connections must be reauthorized once to grant the new `listings_w` permission before restocking from this site.
+Set `ETSY_REDIRECT_URI` in Render to that same URL. Generate `ETSY_TOKEN_ENCRYPTION_KEY` with Node.js using `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`; this key only encrypts OAuth tokens at rest in Neon and is unrelated to any user's Etsy app credentials, so it stays a single Render environment variable for the whole site. `ETSY_KEYSTRING` and `ETSY_SHARED_SECRET` are no longer used and can be removed from Render. After authorizing Etsy, use **Synchroniser Etsy** to import active listings into Neon. The integration requests shop/listing read and write scopes plus transaction read/write scopes so it can import orders, submit tracking, and edit stock. Etsy tokens are encrypted before storage. Existing Etsy connections must be reauthorized once to grant the new `listings_w` permission before restocking from this site.
 
 ## Connected screen
 
@@ -59,7 +63,7 @@ Order synchronization uses the Etsy `transactions_r` permission. If the current 
 
 ## Etsy delivery webhook
 
-Create Etsy webhooks with this callback URL: https://automatisation-etsy.onrender.com/api/etsy/webhook. Subscribe to `order.paid`, `order.shipped`, `order.delivered`, `order.canceled`, `listing.created`, `listing.updated`, `listing.deleted`, `inventory.created`, `inventory.updated`, `inventory.deleted`, and `inventory.out_of_stock`. If Etsy gives you one signing secret for all these events, keep that single value in Render as `ETSY_WEBHOOK_SECRET`; no additional secret variable is needed. The endpoint validates signatures and timestamps. Order events update order status; listing events update listing details or mark deleted listings; inventory events update product stock. Apply migrations `012_etsy_webhook_inventory.sql` and `013_etsy_listing_images.sql` in Neon before deploying these changes. Etsy's webhook portal can send test events and shows delivery attempts.
+Each user can create webhooks in their own Etsy app, all pointing to this single callback URL: https://automatisation-etsy.onrender.com/api/etsy/webhook. Subscribe to `order.paid`, `order.shipped`, `order.delivered`, `order.canceled`, `listing.created`, `listing.updated`, `listing.deleted`, `inventory.created`, `inventory.updated`, `inventory.deleted`, and `inventory.out_of_stock`. Paste that app's signing secret into the optional "Secret de webhook" field in Connexions API, next to the keystring and shared secret; the endpoint looks up the shop in the payload, resolves its owner, and verifies the signature with that account's own secret. Accounts that have not set a per-account webhook secret fall back to the site-wide `ETSY_WEBHOOK_SECRET` (or `ETSY_WEBHOOK_SECRETS` for several comma-separated values) in Render, kept only for backward compatibility during the move to per-user Etsy apps. The endpoint validates signatures and timestamps. Order events update order status; listing events update listing details or mark deleted listings; inventory events update product stock. Apply migrations `012_etsy_webhook_inventory.sql`, `013_etsy_listing_images.sql`, and `025_etsy_user_credentials.sql` in Neon before deploying these changes. Etsy's webhook portal can send test events and shows delivery attempts.
 
 ## Discord alerts
 

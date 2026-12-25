@@ -3,21 +3,48 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { pool } from "../db/index.js";
 import { logUserAction } from "../audit.js";
 import { sendDiscordAlert } from "../discord.js";
+import { decryptSecret } from "../secrets.js";
 
 const API_BASE = "https://api.etsy.com/v3";
 const AUTH_URL = "https://www.etsy.com/oauth/connect";
 const TOKEN_URL = `${API_BASE}/public/oauth/token`;
 const SCOPES = ["shops_r", "shops_w", "listings_r", "listings_w", "transactions_r", "transactions_w"];
 
-function config() {
-  const { ETSY_KEYSTRING, ETSY_SHARED_SECRET, ETSY_REDIRECT_URI, ETSY_TOKEN_ENCRYPTION_KEY } = process.env;
-  if (!ETSY_KEYSTRING || !ETSY_SHARED_SECRET || !ETSY_REDIRECT_URI || !ETSY_TOKEN_ENCRYPTION_KEY) {
-    throw new Error("Configure ETSY_KEYSTRING, ETSY_SHARED_SECRET, ETSY_REDIRECT_URI, and ETSY_TOKEN_ENCRYPTION_KEY");
+// Site-wide settings only: the callback URL registered in every user's own Etsy app
+// must point back here, and this key only encrypts OAuth tokens at rest in our own
+// database. The Etsy app credentials themselves (keystring/shared secret) are no
+// longer shared site-wide — each user supplies their own, see userEtsyCredentials().
+function siteConfig() {
+  const { ETSY_REDIRECT_URI, ETSY_TOKEN_ENCRYPTION_KEY } = process.env;
+  if (!ETSY_REDIRECT_URI || !ETSY_TOKEN_ENCRYPTION_KEY) {
+    throw new Error("Configure ETSY_REDIRECT_URI and ETSY_TOKEN_ENCRYPTION_KEY");
   }
   if (!ETSY_REDIRECT_URI.startsWith("https://")) throw new Error("ETSY_REDIRECT_URI must use HTTPS");
   const key = Buffer.from(ETSY_TOKEN_ENCRYPTION_KEY, "base64url");
   if (key.length !== 32) throw new Error("ETSY_TOKEN_ENCRYPTION_KEY must be 32 random bytes encoded as base64url");
-  return { keystring: ETSY_KEYSTRING, sharedSecret: ETSY_SHARED_SECRET, redirectUri: ETSY_REDIRECT_URI, encryptionKey: key };
+  return { redirectUri: ETSY_REDIRECT_URI, encryptionKey: key };
+}
+
+// Each user pastes the keystring (API key) and shared secret of the Etsy app they
+// created themselves in the Etsy Developer Portal. Stored encrypted per account,
+// the same way AliExpress credentials are (see server/secrets.js).
+export async function userEtsyCredentials(userAccountId) {
+  const result = await pool.query(
+    "SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='etsy'",
+    [userAccountId]
+  );
+  if (!result.rowCount) throw new Error("Ajoute d’abord ta clé API Etsy (keystring) et ton shared secret dans Connexions API.");
+  const { keystring, sharedSecret, webhookSecret } = JSON.parse(decryptSecret(result.rows[0].credentials_encrypted));
+  if (!keystring || !sharedSecret) throw new Error("La clé API Etsy enregistrée est incomplète; ressaisis-la dans Connexions API.");
+  return { keystring, sharedSecret, webhookSecret: webhookSecret || null };
+}
+
+// Used only by the webhook route, before it knows whether this account has configured
+// anything: returns null instead of throwing when there is no Etsy key on file yet, so
+// the route can fall back to a site-wide ETSY_WEBHOOK_SECRET during a transition period.
+export async function userEtsyWebhookSecret(userAccountId) {
+  try { return (await userEtsyCredentials(userAccountId)).webhookSecret; }
+  catch { return null; }
 }
 
 function encryptToken(value, key) {
@@ -28,15 +55,18 @@ function encryptToken(value, key) {
 }
 
 export function decryptToken(value) {
-  const { encryptionKey } = config();
+  const { encryptionKey } = siteConfig();
   const [iv, tag, body] = value.split(".").map(part => Buffer.from(part, "base64url"));
   const decipher = createDecipheriv("aes-256-gcm", encryptionKey, iv);
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8");
 }
 
-async function etsyFetch(url, accessToken, options = {}) {
-  const { keystring, sharedSecret } = config();
+// `auth` carries both the Etsy OAuth access token and the credentials of the Etsy
+// app it was issued by (that user's own keystring/shared secret), since Etsy
+// requires both on every call.
+async function etsyFetch(url, auth, options = {}) {
+  const { accessToken, keystring, sharedSecret } = auth;
   const isFormBody = options.body instanceof URLSearchParams;
   const isMultipartBody = typeof FormData !== "undefined" && options.body instanceof FormData;
   const response = await fetch(url, {
@@ -54,15 +84,15 @@ async function etsyFetch(url, accessToken, options = {}) {
   return result;
 }
 
-export function buildAuthorizationUrl() {
-  const { keystring, redirectUri } = config();
+export function buildAuthorizationUrl(credentials) {
+  const { redirectUri } = siteConfig();
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const url = new URL(AUTH_URL);
   url.search = new URLSearchParams({
     response_type: "code",
-    client_id: keystring,
+    client_id: credentials.keystring,
     redirect_uri: redirectUri,
     scope: SCOPES.join(" "),
     state,
@@ -73,7 +103,8 @@ export function buildAuthorizationUrl() {
 }
 
 export async function beginAuthorization(userAccountId) {
-  const flow = buildAuthorizationUrl();
+  const credentials = await userEtsyCredentials(userAccountId);
+  const flow = buildAuthorizationUrl(credentials);
   await pool.query(
     "INSERT INTO etsy_oauth_states (state, code_verifier, expires_at, user_account_id) VALUES ($1, $2, NOW() + INTERVAL '10 minutes', $3)",
     [flow.state, flow.verifier, userAccountId]
@@ -82,7 +113,7 @@ export async function beginAuthorization(userAccountId) {
 }
 
 export async function completeAuthorization(code, state) {
-  const { keystring, redirectUri, encryptionKey } = config();
+  const { redirectUri, encryptionKey } = siteConfig();
   const pending = await pool.query(
     `SELECT u.api_paused FROM etsy_oauth_states x JOIN user_accounts u ON u.id=x.user_account_id
      WHERE x.state=$1 AND x.expires_at>NOW()`, [state]
@@ -96,13 +127,14 @@ export async function completeAuthorization(code, state) {
   if (!consumed.rowCount) throw new Error("OAuth state is missing, expired, or already used");
   const ownerId = consumed.rows[0].user_account_id;
   if (!ownerId) throw new Error("OAuth state has no account owner; apply migration 006");
+  const credentials = await userEtsyCredentials(ownerId);
 
   const tokenResponse = await fetch(TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: new URLSearchParams({
       grant_type: "authorization_code",
-      client_id: keystring,
+      client_id: credentials.keystring,
       redirect_uri: redirectUri,
       code,
       code_verifier: consumed.rows[0].code_verifier,
@@ -115,7 +147,7 @@ export async function completeAuthorization(code, state) {
   const userId = tokens.access_token.split(".")[0];
   if (!/^\d+$/.test(userId)) throw new Error("Etsy returned an invalid user ID");
 
-  const userShops = await etsyFetch(`${API_BASE}/application/users/${userId}/shops`, tokens.access_token);
+  const userShops = await etsyFetch(`${API_BASE}/application/users/${userId}/shops`, { accessToken: tokens.access_token, ...credentials });
   // Etsy's getShopByOwnerUserId endpoint returns one shop object, not a paginated results list.
   const shops = Array.isArray(userShops.results)
     ? userShops.results
@@ -171,24 +203,27 @@ export async function completeAuthorization(code, state) {
   }
 }
 
+// Returns { accessToken, keystring, sharedSecret }: the OAuth token plus the
+// credentials of the Etsy app (that shop owner's own API key) it belongs to.
 async function validAccessToken(shopId) {
-  const { encryptionKey, keystring } = config();
+  const { encryptionKey } = siteConfig();
   const found = await pool.query(
-    `SELECT c.access_token_encrypted, c.refresh_token_encrypted, c.access_token_expires_at,u.api_paused
+    `SELECT c.access_token_encrypted, c.refresh_token_encrypted, c.access_token_expires_at,u.api_paused,s.owner_user_id
      FROM etsy_connections c JOIN shops s ON s.id=c.shop_id
      JOIN user_accounts u ON u.id=s.owner_user_id WHERE c.shop_id = $1`, [shopId]
   );
   if (!found.rowCount) throw new Error("Etsy shop is not connected");
   const connection = found.rows[0];
   if (connection.api_paused) throw new Error("Les connexions Etsy et AliExpress sont en pause pour ce compte.");
+  const credentials = await userEtsyCredentials(connection.owner_user_id);
   if (new Date(connection.access_token_expires_at).getTime() > Date.now() + 60_000) {
-    return decryptToken(connection.access_token_encrypted);
+    return { accessToken: decryptToken(connection.access_token_encrypted), ...credentials };
   }
   const refreshToken = decryptToken(connection.refresh_token_encrypted);
   const response = await fetch(TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-    body: new URLSearchParams({ grant_type: "refresh_token", client_id: keystring, refresh_token: refreshToken }),
+    body: new URLSearchParams({ grant_type: "refresh_token", client_id: credentials.keystring, refresh_token: refreshToken }),
   });
   const tokens = await response.json().catch(() => ({}));
   if (!response.ok || !tokens.access_token || !tokens.refresh_token) {
@@ -201,7 +236,7 @@ async function validAccessToken(shopId) {
     [encryptToken(tokens.access_token, encryptionKey), encryptToken(tokens.refresh_token, encryptionKey),
      Number(tokens.expires_in) || 3600, shopId]
   );
-  return tokens.access_token;
+  return { accessToken: tokens.access_token, ...credentials };
 }
 
 function listingPrice(price) {
@@ -623,6 +658,18 @@ export async function publishEtsyListing(shopId, listingId) {
   await etsyFetch(`${API_BASE}/application/shops/${connection.rows[0].external_shop_id}/listings/${listingId}`, token, { method: "PATCH", body: new URLSearchParams({ state: "active" }) });
   await pool.query("UPDATE products SET etsy_listing_state='active',updated_at=NOW() WHERE shop_id=$1 AND etsy_listing_id=$2", [shopId, listingId]);
   return { state: "active", listingUrl: `https://www.etsy.com/listing/${listingId}` };
+}
+
+// Looks up which account owns a given Etsy shop, from the shop_id Etsy puts in every
+// webhook payload. The webhook route uses this to verify the signature with that
+// owner's own webhook secret before trusting and processing the payload.
+export async function etsyShopOwner(externalShopId) {
+  if (!/^\d+$/.test(String(externalShopId || ""))) return null;
+  const result = await pool.query(
+    `SELECT s.owner_user_id FROM shops s JOIN etsy_connections c ON c.shop_id=s.id
+     WHERE s.platform='etsy' AND s.external_shop_id=$1`, [String(externalShopId)]
+  );
+  return result.rowCount ? Number(result.rows[0].owner_user_id) : null;
 }
 
 // Etsy sends notifications for individual objects. Fetch the authoritative current

@@ -1,15 +1,30 @@
 import { Router } from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { beginAuthorization, completeAuthorization, connectedShops, syncAllConnectedShops, syncAllConnectedReceipts, processEtsyWebhook } from "../etsy/oauth.js";
+import { beginAuthorization, completeAuthorization, connectedShops, syncAllConnectedShops, syncAllConnectedReceipts, processEtsyWebhook, etsyShopOwner, userEtsyWebhookSecret } from "../etsy/oauth.js";
 import { requireAuth, requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
 import { sendDiscordAlert } from "../discord.js";
 
 const router = Router();
 
+// userEtsyCredentials() throws these exact messages when this account has not
+// pasted its own Etsy app key yet (or pasted an incomplete one). Surface them as-is
+// instead of a generic sync-failed message, so an existing account whose Etsy
+// connection pre-dates per-user keys understands exactly what to do.
+function missingKeyMessage(error) {
+  return /clé API Etsy/.test(error.message) ? error.message : null;
+}
+
 router.post("/webhook", async (req, res) => {
-  const secrets = [process.env.ETSY_WEBHOOK_SECRET, process.env.ETSY_WEBHOOK_SECRETS]
-    .filter(Boolean).flatMap(value => String(value).split(",")).map(value => value.trim()).filter(Boolean);
+  // Each user's own Etsy app signs its webhooks with its own secret, set alongside
+  // their keystring in Connexions API. The site-wide ETSY_WEBHOOK_SECRET(S) stay as a
+  // fallback for accounts that have not set a per-account webhook secret yet.
+  const ownerId = await etsyShopOwner(req.body?.shop_id).catch(() => null);
+  const ownerSecret = ownerId ? await userEtsyWebhookSecret(ownerId) : null;
+  const secrets = ownerSecret
+    ? [ownerSecret]
+    : [process.env.ETSY_WEBHOOK_SECRET, process.env.ETSY_WEBHOOK_SECRETS]
+        .filter(Boolean).flatMap(value => String(value).split(",")).map(value => value.trim()).filter(Boolean);
   const webhookId = String(req.headers["webhook-id"] || "");
   const timestamp = String(req.headers["webhook-timestamp"] || "");
   const signatureHeader = String(req.headers["webhook-signature"] || "");
@@ -64,7 +79,9 @@ router.get("/connect", requireAuth, requireApiActive, async (req, res) => {
     res.redirect(await beginAuthorization(req.user.id));
   } catch (error) {
     console.error("Etsy OAuth start failed:", error.message);
-    res.status(503).json({ error: "Etsy connection is not configured" });
+    // Most common cause: this account has not pasted its own Etsy app keystring and
+    // shared secret yet. Send them back to the app instead of a bare JSON error page.
+    res.redirect("/?etsy=key-missing");
   }
 });
 
@@ -75,9 +92,10 @@ router.post("/sync", requireAuth, requireApiActive, async (req, res) => {
     res.json({ synced });
   } catch (error) {
     console.error("Etsy listing sync failed:", error.message);
-    await logUserAction(req.user.id, "Échec de la synchronisation des annonces Etsy.");
-    await sendDiscordAlert(req.user.id, "errors", { title: "Échec de synchronisation des annonces Etsy", description: "La synchronisation des annonces a échoué. Ouvre l’application pour consulter l’erreur et relancer l’opération.", color: 0xed4245 });
-    res.status(502).json({ error: "Could not synchronize Etsy listings" });
+    const keyMessage = missingKeyMessage(error);
+    await logUserAction(req.user.id, keyMessage ? `Échec de la synchronisation des annonces Etsy : ${keyMessage}` : "Échec de la synchronisation des annonces Etsy.");
+    if (!keyMessage) await sendDiscordAlert(req.user.id, "errors", { title: "Échec de synchronisation des annonces Etsy", description: "La synchronisation des annonces a échoué. Ouvre l’application pour consulter l’erreur et relancer l’opération.", color: 0xed4245 });
+    res.status(keyMessage ? 409 : 502).json({ error: keyMessage || "Could not synchronize Etsy listings" });
   }
 });
 router.post("/orders/sync", requireAuth, requireApiActive, async (req, res) => {
@@ -87,9 +105,10 @@ router.post("/orders/sync", requireAuth, requireApiActive, async (req, res) => {
     res.json({ synced });
   } catch (error) {
     console.error("Etsy order sync failed:", error.message);
-    await logUserAction(req.user.id, "Échec de la synchronisation des commandes Etsy.");
-    await sendDiscordAlert(req.user.id, "errors", { title: "Échec de synchronisation des commandes Etsy", description: "La synchronisation des commandes a échoué. Ouvre l’application pour consulter l’erreur et relancer l’opération.", color: 0xed4245 });
-    res.status(502).json({ error: error.message.includes("reconnected") ? error.message : "Could not synchronize Etsy orders" });
+    const keyMessage = missingKeyMessage(error);
+    await logUserAction(req.user.id, keyMessage ? `Échec de la synchronisation des commandes Etsy : ${keyMessage}` : "Échec de la synchronisation des commandes Etsy.");
+    if (!keyMessage) await sendDiscordAlert(req.user.id, "errors", { title: "Échec de synchronisation des commandes Etsy", description: "La synchronisation des commandes a échoué. Ouvre l’application pour consulter l’erreur et relancer l’opération.", color: 0xed4245 });
+    res.status(keyMessage ? 409 : 502).json({ error: keyMessage || (error.message.includes("reconnected") ? error.message : "Could not synchronize Etsy orders") });
   }
 });
 router.get("/status", requireAuth, async (req, res) => {
