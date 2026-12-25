@@ -349,3 +349,6 @@ td.empty{text-align:center;color:var(--text-dim);padding:28px}
 .order-card-actions{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}
 .order-empty{text-align:center;color:var(--text-dim)}
 .order-manage{margin-top:18px}.order-manage summary{cursor:pointer;font-weight:650}
+
+.store-switch{flex-wrap:wrap}
+#etsyConnect[hidden],#etsySync[hidden],#etsyOrdersSync[hidden],#pauseBtn[hidden]{display:none!important}

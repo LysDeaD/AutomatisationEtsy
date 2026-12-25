@@ -68,10 +68,10 @@ function financePaymentForReceipt(receiptId){if(financeDataShopId!==activeShopId
 function financeKpis(){const period=financeDataPeriod==='ytd'?'depuis le début de l’année':financeDataPeriod==='30'?'30 derniers jours':financeDataPeriod==='90'?'90 derniers jours':'12 derniers mois';return`<div class="grid grid-2">${kpi(`Total des ventes · ${period}`,financeMetric('gross'))}</div>`}
 function financePaymentsTotal(payments,currency){const current=payments.filter(payment=>(payment.shop_currency||payment.currency)===currency);return current.reduce((total,payment)=>total+(financeAmount(payment.adjusted_net??payment.posted_net??payment.amount_net)||0),0)}
 function financePaymentsTable(payments,currency){const current=payments.filter(payment=>(payment.shop_currency||payment.currency)===currency),sum=(...keys)=>current.reduce((total,payment)=>{const key=keys.find(name=>payment[name]!==null&&payment[name]!==undefined);return total+(key?financeAmount(payment[key])||0:0)},0),fees=value=>financeMoney(-Math.abs(financeAmount(value)||0)*100,currency),refundStatus=payment=>{const refunded=(Array.isArray(payment.payment_adjustments)&&payment.payment_adjustments.some(adjustment=>adjustment.is_success!==false))||/refund/i.test(String(payment.status||payment.payment_type||''));return`<span class="finance-money finance-money-${refunded?'negative':'positive'}">${refunded?'Oui':'Non'}</span>`};const rows=current.map(payment=>[financeDate(payment.create_timestamp??payment.create_date),payment.receipt_id?`#${esc(payment.receipt_id)}`:'—',financeMoney(payment.posted_gross??payment.amount_gross,currency),fees(payment.posted_fees??payment.amount_fees),financeMoney(payment.posted_net??payment.amount_net,currency),esc(financeLabel(payment.status||payment.payment_type)),refundStatus(payment)]);rows.push(['Totaux de la période','',financeMoney(sum('posted_gross','amount_gross')*100,currency),financeMoney(-Math.abs(sum('posted_fees','amount_fees'))*100,currency),financeMoney(sum('posted_net','amount_net')*100,currency),'','']);return table(['Date','Commande Etsy','Brut posté','Frais','Net posté','Type / statut','Remboursement'],rows)}
-function financeAccountBreakdowns(currency,returnTotals=false){
-  if(financeDataShopId!==activeShopId||!financeData)return returnTotals?null:'';
-  const payments=(financeData.payments?.results||[]).filter(payment=>(payment.shop_currency||payment.currency)===currency);
-  const ledger=(financeData.ledger?.results||[]).filter(entry=>entry.currency===currency);
+function financeAccountBreakdowns(currency,returnTotals=false,source=financeData){
+  if(!source||source===financeData&&financeDataShopId!==activeShopId)return returnTotals?null:'';
+  const payments=(source.payments?.results||[]).filter(payment=>(payment.shop_currency||payment.currency)===currency);
+  const ledger=(source.ledger?.results||[]).filter(entry=>entry.currency===currency);
   const paymentSum=(...keys)=>payments.reduce((sum,payment)=>{const key=keys.find(name=>payment[name]!==null&&payment[name]!==undefined);return sum+(key?financeAmount(payment[key])||0:0)},0);
   const ledgerAmounts=predicate=>ledger.filter(predicate).map(entry=>financeAmount(entry.amount)||0);
   const splitAmounts=values=>values.reduce((result,value)=>{result[value<0?'fees':'credits']+=value;return result},{fees:0,credits:0});
@@ -85,7 +85,7 @@ function financeAccountBreakdowns(currency,returnTotals=false){
   const availableRefunds=refundAdjustments.map(adjustmentAmount).filter(value=>value!==null);
   const ledgerRefunds=ledgerAmounts(entry=>/refund/.test(code(entry))&&/(refund_gross|refund|sales_tax_refund|buyer_fee_refund)/.test(code(entry)));
   const refundTotal=availableRefunds.length?-availableRefunds.reduce((sum,value)=>sum+Math.abs(value),0):ledgerRefunds.reduce((sum,value)=>sum+Math.min(0,value),0);
-  const minCreated=Number(financeData.minCreated)||0,maxCreated=Number(financeData.maxCreated)||Infinity;
+  const minCreated=Number(source.minCreated)||0,maxCreated=Number(source.maxCreated)||Infinity;
   const paymentById=new Map(payments.map(payment=>[String(payment.payment_id),payment]));
   const inPeriod=value=>{if(value===null||value===undefined||value==='')return false;let timestamp=Number(value);if(!Number.isFinite(timestamp))timestamp=Date.parse(value)/1000;else if(timestamp>1e11)timestamp/=1000;return Number.isFinite(timestamp)&&timestamp>=minCreated&&timestamp<=maxCreated};
   const refundOrders=new Set();
@@ -97,7 +97,7 @@ function financeAccountBreakdowns(currency,returnTotals=false){
   // Le journal contient aussi les crédits de frais et les taxes liés aux remboursements.
   // Ils ne représentent pas des remboursements de commandes supplémentaires.
   if(!refundOrders.size){
-    const relatedByEntry=new Map((financeData.relatedPayments||[]).filter(item=>item.ledger_entry_id!=null).map(item=>[String(item.ledger_entry_id),item.payment_id]));
+    const relatedByEntry=new Map((source.relatedPayments||[]).filter(item=>item.ledger_entry_id!=null).map(item=>[String(item.ledger_entry_id),item.payment_id]));
     for(const entry of ledger){
       const type=norm(entry.ledger_type);if(!/^(refund|refund_gross|payment_refund|purchase_refund)$/.test(type))continue;
       const date=entry.created_timestamp??entry.create_timestamp??entry.create_date;if(date!=null&&!inPeriod(date))continue;
@@ -269,6 +269,7 @@ V.productDetail=['Fiche produit Etsy',()=>{
 
 // Store selection is populated from shops owned by the authenticated user.
 let currentStore='main',orderSearch='',orderSort='date-desc';
+let allShopsMode=false,allShopData=[],allShopFinance=[],allShopFinancePeriod='365',allShopFinanceLoading=false,allShopLoadError='',allShopRequest=0,allSelectedProduct=null;
 const glossary={
 'Taux':'Rapport exprimé en pourcentage entre une valeur et une base de référence. Exemple : taux de conversion = commandes / visites × 100.',
 'Marge nette':'Somme restante après déduction du coût fournisseur, du transport et des frais retenus dans cette simulation.',
@@ -416,9 +417,9 @@ function renderProducts(){
 document.addEventListener('input',e=>{if(e.target.id==='productsSearch'){productSearch=e.target.value;$('productsGrid').innerHTML=productCards()}});
 document.addEventListener('change',e=>{if(e.target.id==='productsSort'){productSort=e.target.value;$('productsGrid').innerHTML=productCards()}});
 
-function draw(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.v==view));$('title').textContent=V[view][0];$('pageHelp').textContent=pageHelp[view]||'';$('main').innerHTML=etsyPageShortcut(view)+V[view][1]();$('pauseBtn').textContent=paused?'API en pause · Reprendre':'API actives · Mettre en pause';$('pauseBtn').setAttribute('aria-pressed',String(paused));$('pauseBtn').title=paused?'Les appels Etsy et AliExpress sont suspendus pour ce compte.':'Les appels Etsy et AliExpress sont actifs pour ce compte.';$('etsyConnect').disabled=paused;$('etsySync').disabled=paused;$('etsyOrdersSync').disabled=paused;storeSwitch();if(['overview','analytics'].includes(view)&&activeShopId&&financeDataPeriod!=='365'&&!financeLoading)void loadEtsyFinanceData('365',{silent:true});if(['productDetail','editProduct'].includes(view)){const product=D.prod.find(item=>Number(item.id)===Number(selectedProductId));if(product?.etsyListingId)loadEtsyProductDetails(product);if(view==='editProduct')void initializeEtsyEditForm()}if(view==='integrations')loadAliSettings();if(view==='shopSettings')void loadEtsyShopSettings();if(view==='alerts')void loadDiscordAlertSettings();if(view==='admin')loadSiteAdmin();if(view==='createProduct')loadEtsyListingOptionsForForm()}
+function draw(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.v==view));$('title').textContent=V[view][0];$('pageHelp').textContent=pageHelp[view]||'';$('main').innerHTML=allShopsMode?renderAllShopsView():etsyPageShortcut(view)+V[view][1]();$('pauseBtn').textContent=paused?'API en pause · Reprendre':'API actives · Mettre en pause';$('pauseBtn').setAttribute('aria-pressed',String(paused));$('pauseBtn').title=paused?'Les appels Etsy et AliExpress sont suspendus pour ce compte.':'Les appels Etsy et AliExpress sont actifs pour ce compte.';$('etsyConnect').disabled=paused;$('etsySync').disabled=paused;$('etsyOrdersSync').disabled=paused;storeSwitch();if(allShopsMode){$('etsyConnect').hidden=true;$('etsySync').hidden=true;$('etsyOrdersSync').hidden=true;$('pauseBtn').hidden=true;$('etsyStatus').textContent='Toutes les boutiques · consultation';$('appSubtitle').textContent='Données regroupées des boutiques connectées';ensureAllShopFinance();if(view==='admin')loadSiteAdmin();if(view==='integrations')loadAliSettings();return}if(['overview','analytics'].includes(view)&&activeShopId&&financeDataPeriod!=='365'&&!financeLoading)void loadEtsyFinanceData('365',{silent:true});if(['productDetail','editProduct'].includes(view)){const product=D.prod.find(item=>Number(item.id)===Number(selectedProductId));if(product?.etsyListingId)loadEtsyProductDetails(product);if(view==='editProduct')void initializeEtsyEditForm()}if(view==='integrations')loadAliSettings();if(view==='shopSettings')void loadEtsyShopSettings();if(view==='alerts')void loadDiscordAlertSettings();if(view==='admin')loadSiteAdmin();if(view==='createProduct')loadEtsyListingOptionsForForm()}
 const drawBeforeOrderToolbar=draw;
-draw=function(){drawBeforeOrderToolbar();$('etsyOrdersSync').hidden=!(view==='orders'&&etsyOrderSyncAvailable);if(view==='addproduct')updateAdvisorPromptPreview()};
+draw=function(){drawBeforeOrderToolbar();$('etsyOrdersSync').hidden=allShopsMode||!(view==='orders'&&etsyOrderSyncAvailable);if(view==='addproduct')updateAdvisorPromptPreview()};
 async function initializeApiPause(){const response=await fetch('/api/automation/api-pause');const result=await response.json();if(!response.ok)throw Error(result.error||'État des API indisponible');paused=Boolean(result.paused)}
 const auditPagination={personal:{page:1,pageSize:10,headers:[],rows:[]},site:{page:1,pageSize:10,headers:[],rows:[]}};
 function renderAuditLog(kind,target,headers,rows){const state=auditPagination[kind];state.headers=headers;state.rows=rows;state.page=Math.max(1,Math.min(state.page,Math.ceil(rows.length/state.pageSize)||1));const pages=Math.max(1,Math.ceil(rows.length/state.pageSize)),start=(state.page-1)*state.pageSize;target.innerHTML=`<div class="audit-pagination"><label>Lignes par page <select class="input-mini" data-audit-page-size="${kind}"><option value="10" ${state.pageSize===10?'selected':''}>10</option><option value="25" ${state.pageSize===25?'selected':''}>25</option><option value="50" ${state.pageSize===50?'selected':''}>50</option><option value="100" ${state.pageSize===100?'selected':''}>100</option></select></label><span>${rows.length?`${start+1}–${Math.min(start+state.pageSize,rows.length)} sur ${rows.length}`:'Aucune ligne'} · page ${state.page}/${pages}</span><div><button class="btn small" data-a="auditPage" data-kind="${kind}" data-page="${state.page-1}" ${state.page<=1?'disabled':''}>Précédente</button> <button class="btn small" data-a="auditPage" data-kind="${kind}" data-page="${state.page+1}" ${state.page>=pages?'disabled':''}>Suivante</button></div></div>${table(headers,rows.slice(start,start+state.pageSize))}`}
@@ -957,6 +958,7 @@ document.addEventListener('submit',async event=>{
 let liveShops=[];
 let activeShopId=null;
 draw();
+function mapShopProducts(result){return result.map(p=>({id:Number(p.id),nom:p.nom,v:Number(p.v),ventes:Number(p.ventes),vues:p.vues===null?null:Number(p.vues),quantity:p.etsy_quantity===null?null:Number(p.etsy_quantity),outOfStock:p.etsy_out_of_stock===null?null:Boolean(p.etsy_out_of_stock),listingState:p.etsy_listing_state||'',etsyListingId:p.etsy_listing_id===null?null:String(p.etsy_listing_id),etsyUrl:p.etsy_listing_url||'',imageUrl:p.etsy_image_url||'',dem:p.dem===null?0:Number(p.dem),conc:p.conc===null?0:Number(p.conc),f:p.f||''}))}
 async function loadLiveProducts(){
   const shopId=activeShopId;
   if(!activeShopId){D.prod=[];return}
@@ -964,8 +966,9 @@ async function loadLiveProducts(){
   const result=await response.json();
   if(activeShopId!==shopId)return;
   if(!response.ok)throw new Error(result.error||'Chargement des produits impossible');
-  D.prod=result.map(p=>({id:Number(p.id),nom:p.nom,v:Number(p.v),ventes:Number(p.ventes),vues:p.vues===null?null:Number(p.vues),quantity:p.etsy_quantity===null?null:Number(p.etsy_quantity),outOfStock:p.etsy_out_of_stock===null?null:Boolean(p.etsy_out_of_stock),listingState:p.etsy_listing_state||'',etsyListingId:p.etsy_listing_id===null?null:String(p.etsy_listing_id),etsyUrl:p.etsy_listing_url||'',imageUrl:p.etsy_image_url||'',dem:p.dem===null?0:Number(p.dem),conc:p.conc===null?0:Number(p.conc),f:p.f||''}));
+  D.prod=mapShopProducts(result);
 }
+function mapShopOrders(result){return result.map(order=>({id:Number(order.id),num:order.num,produit:order.produit,quantity:Number(order.quantity)||0,client:order.client,statut:order.statut,montant:Number(order.sale_amount),supplierCost:Number(order.supplier_cost)||0,uncostedUnits:Number(order.uncosted_units)||0,supplierOrderReference:order.supplier_order_reference||'',carrierName:order.carrier_name||'',trackingCode:order.tracking_code||'',shippedAt:order.shipped_at,purchaseDate:order.purchase_date,progressBucket:order.progress_bucket||'new',progressStepId:order.progress_step_id===null?null:Number(order.progress_step_id),progressStepName:order.progress_step_name||'',manuallyCompletedAt:order.manually_completed_at,isCompleted:Boolean(order.is_completed),etsy:true}))}
 async function loadLiveOrders(){
   const shopId=activeShopId;
   if(!activeShopId){D.cmd=[];return}
@@ -976,8 +979,9 @@ async function loadLiveOrders(){
   if(!stepsResponse.ok)throw new Error(steps.error||'Chargement des étapes de commandes impossible');
   orderStages=steps.map(step=>({id:Number(step.id),name:step.name,position:Number(step.position),color:step.color||'#64748B'}));
   orderStageLayout=Array.isArray(layout?.stageOrder)?layout.stageOrder.filter(key=>typeof key==='string'):['problems',...orderStages.map(stage=>`step:${stage.id}`)];
-  D.cmd=result.map(order=>({id:Number(order.id),num:order.num,produit:order.produit,quantity:Number(order.quantity)||0,client:order.client,statut:order.statut,montant:Number(order.sale_amount),supplierCost:Number(order.supplier_cost)||0,uncostedUnits:Number(order.uncosted_units)||0,supplierOrderReference:order.supplier_order_reference||'',carrierName:order.carrier_name||'',trackingCode:order.tracking_code||'',shippedAt:order.shipped_at,purchaseDate:order.purchase_date,progressBucket:order.progress_bucket||'new',progressStepId:order.progress_step_id===null?null:Number(order.progress_step_id),progressStepName:order.progress_step_name||'',manuallyCompletedAt:order.manually_completed_at,isCompleted:Boolean(order.is_completed),etsy:true}));
+  D.cmd=mapShopOrders(result);
 }
+function mapShopSuppliers(result){return result.map(f=>({id:Number(f.id),productId:Number(f.product_id),produit:f.produit,nom:f.nom,prix:Number(f.prix),port:Number(f.port),jours:f.jours===null?null:Number(f.jours),bloque:f.bloque,url:f.url||'',img:f.img||'',hist:[Number(f.prix)],lit:Number(f.lit||0),selected:f.selected,simulated:Boolean(f.simulated),marketData:f.market_data||[]}))}
 async function loadLiveSuppliers(){
   const shopId=activeShopId;
   if(!activeShopId){D.four=[];return}
@@ -985,7 +989,7 @@ async function loadLiveSuppliers(){
   const result=await response.json();
   if(activeShopId!==shopId)return;
   if(!response.ok)throw new Error(result.error||'Chargement des fournisseurs impossible');
-  D.four=result.map(f=>({id:Number(f.id),productId:Number(f.product_id),produit:f.produit,nom:f.nom,prix:Number(f.prix),port:Number(f.port),jours:f.jours===null?null:Number(f.jours),bloque:f.bloque,url:f.url||'',img:f.img||'',hist:[Number(f.prix)],lit:Number(f.lit||0),selected:f.selected,simulated:Boolean(f.simulated),marketData:f.market_data||[]}));
+  D.four=mapShopSuppliers(result);
   void fetch(`/api/shops/${shopId}/supplier-price-alerts/refresh`,{method:'POST'}).then(response=>{if(!response.ok)console.warn('Actualisation des alertes fournisseurs indisponible.')}).catch(()=>{});
 }
 function showShopSetup(){
@@ -1007,22 +1011,29 @@ async function initializeCatalog(){
   if(!response.ok)throw new Error(result.error||'Chargement des boutiques impossible');
   liveShops=result;
   const selector=$('storeSelect');
-  selector.replaceChildren(...liveShops.map(shop=>{const option=document.createElement('option');option.value=shop.id;option.textContent=shop.name;return option}));
+  const allOption=document.createElement('option');allOption.value='all';allOption.textContent='Toutes les boutiques';
+  selector.replaceChildren(allOption,...liveShops.map(shop=>{const option=document.createElement('option');option.value=shop.id;option.textContent=shop.name;return option}));
   if(!liveShops.length){activeShopId=null;showShopSetup();return}
   const requested=Number(new URLSearchParams(location.search).get('shop'));
-  const stored=liveShops.some(shop=>Number(shop.id)===requested)?requested:Number(localStorage.getItem('dc_shop_id'));
+  const saved=localStorage.getItem('dc_shop_id');
+  if(saved==='all'&&!new URLSearchParams(location.search).has('shop')){selector.onchange=event=>void selectShopValue(event.target.value);await selectAllShops();return}
+  const stored=liveShops.some(shop=>Number(shop.id)===requested)?requested:Number(saved);
   activeShopId=liveShops.some(shop=>Number(shop.id)===stored)?stored:Number(liveShops[0].id);
   currentStore=String(activeShopId);
   selector.value=String(activeShopId);
-  selector.onchange=event=>void switchActiveShop(Number(event.target.value));
+  selector.onchange=event=>void selectShopValue(event.target.value);
   localStorage.setItem('dc_shop_id',currentStore);
   await Promise.all([loadLiveProducts(),loadLiveOrders(),loadLiveSuppliers()]);
   draw();
   if(view==='finance')void loadEtsyFinanceData('365',{silent:true});
 }
+async function selectShopValue(value){if(value==='all')return selectAllShops();return switchActiveShop(Number(value))}
 async function switchActiveShop(shopId){
   if(!liveShops.some(shop=>Number(shop.id)===shopId))return;
   const selector=$('storeSelect');selector.disabled=true;
+  allShopsMode=false;allShopRequest++;allSelectedProduct=null;
+  $('etsyConnect').hidden=false;$('pauseBtn').hidden=false;
+  if(view==='allProductDetail')view='products';
   activeShopId=shopId;currentStore=String(shopId);localStorage.setItem('dc_shop_id',currentStore);
   orderStageFilter='all';orderStages=[];orderStageLayout=[];orderSearch='';
   financeRequestId++;financeData=null;financeDataShopId=null;financeDataPeriod='';financeLoading=false;financeError='';
@@ -1039,6 +1050,8 @@ async function switchActiveShop(shopId){
   finally{selector.disabled=false}
 }
 async function initializeEtsyStatus(){
+  if(allShopsMode)return;
+  $('etsyConnect').hidden=false;$('pauseBtn').hidden=false;
   const response=await fetch('/api/etsy/status');
   if(!response.ok){$('etsyStatus').textContent='Etsy à configurer';return}
   const result=await response.json();
