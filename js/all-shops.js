@@ -12,7 +12,7 @@ async function selectAllShops(){
   allShopsMode=true;activeShopId=null;currentStore='all';localStorage.setItem('dc_shop_id','all');
   financeRequestId++;financeLoading=false;financeData=null;financeDataShopId=null;financeDataPeriod='';
   allShopData=[];allShopFinance=[];allShopFinancePeriod='365';allShopFinanceLoading=false;allShopFinanceError='';
-  allShopLoading=true;allShopLoadError='';allSelectedProduct=null;allProductDetails=null;allSearch='';allShopFilter='all';
+  allShopLoading=true;allShopLoadError='';allSelectedProduct=null;allProductDetails=null;allSearch='';allShopFilter='all';orderPage=1;
   D.prod=[];D.cmd=[];D.four=[];
   if(['productDetail','editProduct','createProduct','allProductDetail'].includes(view))view='products';
   $('storeSelect').value='all';$('storeSelect').disabled=true;draw();
@@ -103,11 +103,14 @@ function allShopList(){
     '<p class="pr-stats">Vendus : '+p.ventes+' · Vues : '+(p.vues??'—')+'</p>'+
     '<button class="btn small" type="button" data-all-product="'+p.id+'">Consulter</button></div></article>'
   ).join('')+'</div>';
-  if(view==='orders')return table(['Commande','Boutique','Pays','Date','Client','Produit','Statut','Avancement','Montant'],
-    [...D.cmd].filter(o=>allMatches(o,[o.num,o.client,o.produit,o.statut].join(' '))).sort((a,b)=>new Date(b.purchaseDate)-new Date(a.purchaseDate)).map(o=>[
+  if(view==='orders'){
+    const orders=[...D.cmd].filter(o=>allMatches(o,[o.num,o.client,o.produit,o.statut].join(' '))).sort((a,b)=>new Date(b.purchaseDate)-new Date(a.purchaseDate));
+    const page=orderPageSlice(orders);
+    return orderPaginationHtml(orders.length)+table(['Commande','Boutique','Pays','Date','Client','Produit','Statut','Avancement','Montant'],page.map(o=>[
       '#'+esc(o.num),esc(o.shopName),esc(orderCountryName(orderCountryCode(o))),o.purchaseDate?new Date(o.purchaseDate).toLocaleDateString('fr-FR'):'—',esc(o.client),esc(o.produit),esc(o.statut),
       esc(o.isCompleted?'Terminée':o.progressStepName||({new:'Nouvelle',problems:'Problèmes',completed:'Terminée'})[o.progressBucket]||'—'),money(o.montant,o.shopCurrency)
     ]));
+  }
   if(view==='suppliers')return table(['Boutique','Produit','Fournisseur','Prix','Port','Sélectionné'],
     D.four.filter(f=>allMatches(f,[f.produit,f.nom].join(' '))).map(f=>[esc(f.shopName),esc(f.produit),esc(f.nom),money(f.prix,f.shopCurrency),money(f.port,f.shopCurrency),f.selected?'Oui':'Non']));
   if(view==='alerts'){
@@ -161,10 +164,10 @@ document.addEventListener('click',async event=>{
   }catch(error){if(request===allProductDetailsRequest)allProductDetailsError=error.message}
   if(allShopsMode&&view==='allProductDetail'&&request===allProductDetailsRequest)draw();
 },true);
-document.addEventListener('input',event=>{if(allShopsMode&&event.target.id==='allShopSearch'){allSearch=event.target.value;const list=$('allShopList');if(list)list.innerHTML=allShopList()}});
+document.addEventListener('input',event=>{if(allShopsMode&&event.target.id==='allShopSearch'){allSearch=event.target.value;if(view==='orders')orderPage=1;const list=$('allShopList');if(list)list.innerHTML=allShopList()}});
 document.addEventListener('change',event=>{
   if(!allShopsMode)return;
-  if(event.target.id==='allShopFilter'){allShopFilter=event.target.value;const list=$('allShopList');if(list)list.innerHTML=allShopList()}
+  if(event.target.id==='allShopFilter'){allShopFilter=event.target.value;if(view==='orders')orderPage=1;const list=$('allShopList');if(list)list.innerHTML=allShopList()}
   if(event.target.id==='allFinancePeriod'&&!allShopFinanceLoading){allShopFinancePeriod=event.target.value;void loadAllShopFinances(allShopFinancePeriod)}
 });
 

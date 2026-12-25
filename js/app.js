@@ -269,6 +269,7 @@ V.productDetail=['Fiche produit Etsy',()=>{
 
 // Store selection is populated from shops owned by the authenticated user.
 let currentStore='main',orderSearch='',orderSort='date-desc';
+let orderPage=1,orderPageSize=10;
 let allShopsMode=false,allShopData=[],allShopFinance=[],allShopFinancePeriod='365',allShopFinanceLoading=false,allShopLoadError='',allShopRequest=0,allSelectedProduct=null;
 const glossary={
 'SKU':'Référence interne d’un produit ou d’une variante (Stock Keeping Unit). Par exemple DB-RED-M pour un t-shirt rouge taille M. Elle facilite le suivi du stock et reste facultative sur Etsy. Etsy génère séparément son identifiant d’annonce.',
@@ -328,7 +329,36 @@ function orderCardHtml(order){
     <footer>${progress}<div class="order-card-actions">${manual}${action}</div></footer>
   </article>`;
 }
-function orderRowsHtml(){const items=filteredOrders();return items.length?`<div class="order-list">${items.map(orderCardHtml).join('')}</div>`:`<div class="card order-empty">${D.cmd.length?'Aucune commande ne correspond à cette recherche ou à cette étape.':'Aucune commande pour le moment.'}</div>`}
+function orderPageSlice(items){
+  orderPage=Math.max(1,Math.min(orderPage,Math.ceil(items.length/orderPageSize)||1));
+  return items.slice((orderPage-1)*orderPageSize,orderPage*orderPageSize);
+}
+function orderPaginationHtml(total){
+  const pages=Math.max(1,Math.ceil(total/orderPageSize)),start=(orderPage-1)*orderPageSize;
+  return '<div class="audit-pagination order-pagination"><label>Commandes par page <select class="input-mini" data-order-page-size>'+
+    [10,25,50,100].map(size=>'<option value="'+size+'" '+(size===orderPageSize?'selected':'')+'>'+size+'</option>').join('')+
+    '</select></label><span>'+(total?(start+1)+'–'+Math.min(start+orderPageSize,total)+' sur '+total:'Aucune commande')+
+    ' · page '+orderPage+'/'+pages+'</span><div><button class="btn small" type="button" data-order-page="'+(orderPage-1)+'" '+(orderPage<=1?'disabled':'')+'>Précédente</button> '+
+    '<button class="btn small" type="button" data-order-page="'+(orderPage+1)+'" '+(orderPage>=pages?'disabled':'')+'>Suivante</button></div></div>';
+}
+function orderRowsHtml(){
+  const all=filteredOrders(),items=orderPageSlice(all);
+  return orderPaginationHtml(all.length)+(items.length?'<div class="order-list">'+items.map(orderCardHtml).join('')+'</div>':
+    '<div class="card order-empty">'+(D.cmd.length?'Aucune commande ne correspond à cette recherche ou à cette étape.':'Aucune commande pour le moment.')+'</div>');
+}
+function refreshOrderPagination(){
+  if(allShopsMode){const target=$('allShopList');if(target)target.innerHTML=allShopList()}
+  else refreshOrdersTable();
+}
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-order-page]');if(!button||button.disabled)return;
+  orderPage=Number(button.dataset.orderPage)||1;refreshOrderPagination();
+},true);
+document.addEventListener('change',event=>{
+  if(!event.target.matches('[data-order-page-size]'))return;
+  const size=Number(event.target.value);if(![10,25,50,100].includes(size))return;
+  orderPageSize=size;orderPage=1;refreshOrderPagination();
+});
 function refreshOrdersTable(){const target=$('ordersTable');if(target)target.innerHTML=orderRowsHtml();const count=$('ordersCount');if(count)count.textContent=orderSearch.trim()||orderStageFilter!=='all'?`${filteredOrders().length} résultat(s) sur ${D.cmd.length} commande(s)`: `${D.cmd.length} commande(s)`}
 function orderedProgressStages(){const valid=['problems',...orderStages.map(stage=>`step:${stage.id}`)],keys=[...orderStageLayout.filter(key=>valid.includes(key)),...valid.filter(key=>!orderStageLayout.includes(key))];return keys.map(key=>key==='problems'?{key,id:'problems',label:'Problèmes',color:'#EF4444',count:D.cmd.filter(order=>!order.isCompleted&&(order.progressBucket||'new')==='problems').length}:(()=>{const stage=orderStages.find(item=>key===`step:${item.id}`);return{key,id:key,label:stage?.name||'',color:stage?.color||'#64748B',count:D.cmd.filter(order=>!order.isCompleted&&(order.progressBucket||'new')==='custom'&&Number(order.progressStepId)===Number(stage?.id)).length}})()).filter(stage=>stage.label)}
 function orderProgressPanel(){const count=bucket=>D.cmd.filter(order=>!order.isCompleted&&(order.progressBucket||'new')===bucket).length,completed=D.cmd.filter(order=>order.isCompleted||order.statut==='Annulée'&&order.progressBucket==='completed').length;const tab=(id,label,total,color='',dragKey='')=>`<button class="order-stage-tab ${orderStageFilter===String(id)?'active':''}" type="button" data-a="orderStageFilter" data-id="${id}"${dragKey?` draggable="true" data-order-stage-key="${esc(dragKey)}" title="Glisser pour réorganiser"`:''}${color?` style="--order-stage-color:${esc(color)}"`:''}><i aria-hidden="true"></i>${dragKey?'<span class="order-stage-drag" aria-hidden="true">⠿</span>':''}${esc(label)} <span>${total}</span></button>`;const movable=orderedProgressStages().map(stage=>tab(stage.id,stage.label,stage.count,stage.color,stage.key)).join('');return `<nav class="order-stage-tabs" aria-label="Filtrer les commandes">${tab('all','Toutes',D.cmd.length)}${tab('new','Nouvelles',count('new'),'#22C55E')}${movable}${tab('completed','Terminées',completed)}</nav>`}
@@ -622,11 +652,11 @@ $('nav').innerHTML=Object.entries(navGroups).map(([group,keys])=>`<div class="na
 function theme(t){document.documentElement.dataset.theme=t;$('themeToggle').textContent=t=='dark'?'Mode clair':'Mode sombre';try{localStorage.setItem('dc_theme',t)}catch(e){}}
 let t0='light';try{t0=localStorage.getItem('dc_theme')||'light'}catch(e){}theme(t0);
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('[data-v][role=link]:not(button)')){e.preventDefault();view=e.target.dataset.v;draw()}});
-document.addEventListener('input',e=>{if(e.target.id==='ordersSearch'){orderSearch=e.target.value;refreshOrdersTable()}else if(/^mentionUser[1-3]$/.test(e.target.name)){const enabled=document.querySelector('[name="mentionUsersEnabled"]')?.checked,hasIds=[1,2,3].some(index=>document.querySelector(`[name="mentionUser${index}"]`)?.value.trim());document.querySelectorAll('[data-alert-mention="users"]').forEach(input=>input.disabled=!enabled||!hasIds)}else if(e.target.name==='mentionRole'){const enabled=document.querySelector('[name="mentionRoleEnabled"]')?.checked;document.querySelectorAll('[data-alert-mention="role"]').forEach(input=>input.disabled=!enabled||!e.target.value.trim())}});
+document.addEventListener('input',e=>{if(e.target.id==='ordersSearch'){orderSearch=e.target.value;orderPage=1;refreshOrdersTable()}else if(/^mentionUser[1-3]$/.test(e.target.name)){const enabled=document.querySelector('[name="mentionUsersEnabled"]')?.checked,hasIds=[1,2,3].some(index=>document.querySelector(`[name="mentionUser${index}"]`)?.value.trim());document.querySelectorAll('[data-alert-mention="users"]').forEach(input=>input.disabled=!enabled||!hasIds)}else if(e.target.name==='mentionRole'){const enabled=document.querySelector('[name="mentionRoleEnabled"]')?.checked;document.querySelectorAll('[data-alert-mention="role"]').forEach(input=>input.disabled=!enabled||!e.target.value.trim())}});
 document.addEventListener('input',e=>{if(e.target.id==='ap-tag-count'){const french=Number(e.target.value);$('ap-tag-fr-count').textContent=french;$('ap-tag-en-count').textContent=13-french}});
 document.addEventListener('input',e=>{if(view==='addproduct'&&e.target.closest('#main')&&(e.target.id==='ap-url'||e.target.id==='ap-tag-count'))updateAdvisorPromptPreview()});
 document.addEventListener('change',e=>{if(view==='addproduct'&&e.target.closest('#main')&&(e.target.id?.startsWith('ap-gen-')||e.target.id==='ap-imperial'||e.target.name?.startsWith('ap-lang-')))updateAdvisorPromptPreview()});
-document.addEventListener('change',async e=>{const t=e.target,{hook}=t.dataset;if(t.dataset.orderProgress){const orderId=t.dataset.orderProgress,value=t.value,bucket=value.startsWith('step:')?'custom':value,stepId=value.startsWith('step:')?value.slice(5):null;t.disabled=true;try{const response=await fetch(`/api/shops/${activeShopId}/orders/${orderId}/progress`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bucket,stepId})}),result=await response.json();if(!response.ok)throw Error(result.error||'Étape non modifiée');await loadLiveOrders();draw()}catch(error){alert(error.message);await loadLiveOrders();draw()}return}if(t.id==='ap-gen-tags')$('ap-tag-panel').hidden=!t.checked;else if(t.id==='ordersSort'){orderSort=t.value;refreshOrdersTable()}else if(t.dataset.mentionToggle==='users'){$('discordUserIds').hidden=!t.checked;document.querySelectorAll('[data-alert-mention="users"]').forEach(input=>input.disabled=!t.checked||![1,2,3].some(index=>document.querySelector(`[name="mentionUser${index}"]`)?.value.trim()))}else if(t.dataset.mentionToggle==='role'){$('discordRoleId').hidden=!t.checked;document.querySelectorAll('[data-alert-mention="role"]').forEach(input=>input.disabled=!t.checked||!$('mentionRole').value.trim())}else if(hook)hooks[hook]=t.value});
+document.addEventListener('change',async e=>{const t=e.target,{hook}=t.dataset;if(t.dataset.orderProgress){const orderId=t.dataset.orderProgress,value=t.value,bucket=value.startsWith('step:')?'custom':value,stepId=value.startsWith('step:')?value.slice(5):null;t.disabled=true;try{const response=await fetch(`/api/shops/${activeShopId}/orders/${orderId}/progress`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bucket,stepId})}),result=await response.json();if(!response.ok)throw Error(result.error||'Étape non modifiée');await loadLiveOrders();draw()}catch(error){alert(error.message);await loadLiveOrders();draw()}return}if(t.id==='ap-gen-tags')$('ap-tag-panel').hidden=!t.checked;else if(t.id==='ordersSort'){orderSort=t.value;orderPage=1;refreshOrdersTable()}else if(t.dataset.mentionToggle==='users'){$('discordUserIds').hidden=!t.checked;document.querySelectorAll('[data-alert-mention="users"]').forEach(input=>input.disabled=!t.checked||![1,2,3].some(index=>document.querySelector(`[name="mentionUser${index}"]`)?.value.trim()))}else if(t.dataset.mentionToggle==='role'){$('discordRoleId').hidden=!t.checked;document.querySelectorAll('[data-alert-mention="role"]').forEach(input=>input.disabled=!t.checked||!$('mentionRole').value.trim())}else if(hook)hooks[hook]=t.value});
 function syncDiscordMentionControls(){
   const form=$('discordAlertForm');if(!form)return;
   const users=form.elements.mentionUsersEnabled.checked&&[1,2,3].some(index=>form.elements[`mentionUser${index}`].value.trim());
@@ -677,7 +707,7 @@ if(a==='adminToggleUser'){
   catch(error){alert(error.message);b.disabled=false}
   return;
 }
-if(a==='orderStageFilter'){orderStageFilter=String(id);draw();return}
+if(a==='orderStageFilter'){orderStageFilter=String(id);orderPage=1;draw();return}
 if(a==='deleteOrderStage'){
   const stage=orderStages.find(item=>Number(item.id)===Number(id));
   if(!confirm(`Supprimer l’étape « ${stage?.name||''} » ? Les commandes concernées retourneront dans « Nouvelles » ou « Problèmes » selon leur statut.`))return;
@@ -1038,7 +1068,7 @@ async function switchActiveShop(shopId){
   $('etsyConnect').hidden=false;$('pauseBtn').hidden=false;
   if(view==='allProductDetail')view='products';
   activeShopId=shopId;currentStore=String(shopId);localStorage.setItem('dc_shop_id',currentStore);
-  orderStageFilter='all';orderStages=[];orderStageLayout=[];orderSearch='';
+  orderStageFilter='all';orderStages=[];orderStageLayout=[];orderSearch='';orderPage=1;
   financeRequestId++;financeData=null;financeDataShopId=null;financeDataPeriod='';financeLoading=false;financeError='';
   etsyShopSettingsState={shopId:null,loading:false,data:null,error:''};
   productDetailsCacheId=null;productDetailsCache=null;productDetailsError='';productDetailsErrorId=null;etsyEditFormInitializedFor=null;
