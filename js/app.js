@@ -162,7 +162,7 @@ overview:["Vue d'ensemble",()=>`<div class="grid grid-4">${kpi('Commandes enregi
 orders:['Commandes',()=>sec('Commandes','cmd')+`<p class="note">Le paiement net est la donnée Etsy lorsqu’elle a été postée; un tiret peut indiquer une commande non expédiée ou absente de la période financière chargée.</p>`+table(['Commande','Produit','Client','Statut','Net paiement Etsy','Marge estimée','Actions'],D.cmd.map((o,i)=>{const p=D.prod.find(p=>p.nom==o.produit),s=ST.indexOf(o.statut),c=['bad','warn','warn','ok'][s];return row(c,['#'+o.num,esc(o.produit),esc(o.client),badge(s?o.statut:'Reçue, à passer',c),financePaymentForReceipt(o.num),p?mg(p).pc.toFixed(1)+' %':'',(s<3?B('Étape suivante','next',o.num,'primary')+' ':'')+acts('cmd',i)])}))],
 suppliers:['Fournisseurs',()=>''], // contenu défini dans suppliers.js
 finance:['Finance & comptabilité',()=>financePanel()+`<div class="grid grid-2">${kpi('Commandes Etsy importées',D.cmd.length,'text','orders')}${kpi('Annonces avec fournisseur',D.prod.filter(p=>actif(p)).length,'text','products')}</div>`+sec('Simulation unitaire au prix de vente actuel',0,B('Exporter CSV','csv'))+`<p class="note">Cette simulation par produit utilise le prix actuel et des frais Etsy estimés; elle n’est pas le résultat final ci-dessus. Le résultat final utilise les ventes, remboursements, frais, crédits, marketing Etsy et coûts fournisseurs de la période.</p>`+table(['Produit','Prix unitaire','Coût fournisseur / unité','Unités vendues cumulées','Marge unitaire simulée','Taux'],D.prod.map(p=>{const units=productUnitsSold(p),supplier=actif(p);if(!supplier)return row('warn',[esc(p.nom),eur(p.v),'—',units,'—',badge('Aucun fournisseur','warn')]);const m=mg(p),c=m.pc<seuil()?'bad':'ok';return row(c,[esc(p.nom),eur(p.v),eur(cost(supplier)),units,eur(m.n),badge(m.pc.toFixed(1)+' %',c)])}))],
-products:['Produits',()=>sec('Produits Etsy','prod')+table(['Produit','Prix','Unités vendues','Vues cumulées','Stock Etsy','Annonce','Fiche','Actions'],D.prod.map((p,i)=>{const listingTone=({'active':'ok','draft':'warn','deactivated':'warn','expired':'bad','deleted':'bad'})[p.listingState]||'neutral',actions=p.etsyListingId?B('Modifier','editEtsyListing',p.id)+' '+B('Supprimer','del','prod:'+i,'danger'):acts('prod',i);return row('',[thumb(p.nom,p.imageUrl)+esc(p.nom),eur(p.v),p.ventes,p.vues??'—',badge(p.quantity===null?'—':p.quantity,p.quantity===null?'neutral':p.quantity>0?'ok':'bad'),badge(p.listingState||'—',listingTone),B('Détails','productDetail',p.id),actions])}))],
+products:['Produits',renderProducts],
 analytics:['Analytics',()=>sec('Paiements Etsy · 12 derniers mois')+financeKpis()+sec('Données Etsy synchronisées')+`<div class="grid grid-4">${kpi('Annonces',D.prod.length,'text','products')}${kpi('Vues cumulées',D.prod.reduce((n,p)=>n+(Number(p.vues)||0),0),'text','products')}${kpi('Unités vendues',D.prod.reduce((n,p)=>n+productUnitsSold(p),0),'text','products')}${kpi('Marge nette finale estimée',financeReconciliationMetric('profit'),'text','finance')}</div>`+financeReconciliationNote()+`<div class="section-row"><h2>Répartition du CA brut posté par commande</h2></div>${chart()}`+table(['Produit','Vues cumulées','Unités vendues','Montant des reçus Etsy'],D.prod.map(p=>[esc(p.nom),p.vues??'—',p.ventes,eur(D.cmd.filter(o=>o.produit==p.nom).reduce((n,o)=>n+(Number(o.montant)||0),0))]))+`<p class="note">Les paiements de commandes sont ajustés avec les remboursements. Les vues sont cumulées, pas quotidiennes.</p>`],
 alerts:['Alertes',renderDiscordAlerts],
 admin:['Administration',()=>sec('Mon journal d’activité')+`<div id="personalAuditContent">Chargement…</div>`+(siteAdmin?sec('État global du site',0,B('Actualiser','adminRefresh'))+`<div id="siteAdminOverview" class="grid grid-3"><div class="card">Chargement…</div></div>`+sec('Gestion des utilisateurs')+`<div id="siteAdminUsers"></div>`+sec('Journal global du site')+`<div id="auditContent">Chargement…</div>`:'')]};
@@ -284,7 +284,7 @@ const term=(label,desc)=>`<span class="tip" title="${esc(desc||glossary[label]||
 const goto=(v)=>{view=v;draw();window.scrollTo({top:0,behavior:'smooth'})};
 const external=(url,label)=>`<a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>`;
 const etsyPageTargets={overview:['https://www.etsy.com/your/shops/me/dashboard','Ouvrir le tableau de bord Etsy'],orders:['https://www.etsy.com/your/orders/sold','Ouvrir les commandes Etsy'],products:['https://www.etsy.com/your/shops/me/tools/listings','Ouvrir les annonces Etsy'],finance:['https://www.etsy.com/your/shops/me/finances/payment-account','Ouvrir les finances Etsy'],analytics:['https://www.etsy.com/your/shops/me/stats','Ouvrir les statistiques Etsy'],createProduct:['https://www.etsy.com/your/shops/me/tools/listings','Ouvrir les annonces Etsy'],addproduct:['https://www.etsy.com/search','Rechercher sur Etsy']};
-function etsyPageShortcut(page){const target=etsyPageTargets[page];if(!target||page==='productDetail')return'';const [href,label]=target;return '<div class="etsy-shortcut-bar"><a class="btn primary" href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+' ↗</a></div>'}
+function etsyPageShortcut(page){const target=etsyPageTargets[page];if(!target||page==='productDetail'||page==='products')return'';const [href,label]=target;return '<div class="etsy-shortcut-bar"><a class="btn primary" href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+' ↗</a></div>'}
 function storeSwitch(){const sel=$('storeSelect');if(sel)sel.value=currentStore}
 function conversion(p){const visits=+(p.visites||Math.max(100,p.ventes*24));return visits?100*p.ventes/visits:0}
 const oldChart=chart;
@@ -367,6 +367,42 @@ function renderDiscordAlerts(){
     <div class="al-save"><p id="alertTestStatus" role="status" aria-live="polite"></p><button class="btn primary" type="submit">Enregistrer</button></div>
   </form></div>`;
 }
+let productSearch='',productFilter='all',productSort='default';
+const productFilters={all:['Tous',()=>true],active:['En ligne',p=>p.listingState==='active'],draft:['Brouillons',p=>p.listingState==='draft'],soldout:['Épuisés',p=>p.quantity===0],inactive:['Inactifs',p=>Boolean(p.listingState)&&!['active','draft'].includes(p.listingState)]};
+function productCards(){
+  const needle=productSearch.trim().toLocaleLowerCase('fr');
+  const sorts={sales:(a,b)=>b.p.ventes-a.p.ventes,views:(a,b)=>(b.p.vues??-1)-(a.p.vues??-1),priceUp:(a,b)=>a.p.v-b.p.v,priceDown:(a,b)=>b.p.v-a.p.v,stock:(a,b)=>(a.p.quantity??Infinity)-(b.p.quantity??Infinity)};
+  // L'index d'origine est conservé : les actions Modifier et Supprimer s'en servent.
+  const list=D.prod.map((p,i)=>({p,i})).filter(({p})=>productFilters[productFilter][1](p)&&String(p.nom).toLocaleLowerCase('fr').includes(needle));
+  if(sorts[productSort])list.sort(sorts[productSort]);
+  if(!list.length)return `<p class="pr-empty">${D.prod.length?'Aucun produit ne correspond à cette recherche.':'Aucun produit pour le moment. Synchronise Etsy ou ajoute ton premier produit.'}</p>`;
+  const states={active:['En ligne','ok'],draft:['Brouillon','warn'],deactivated:['Désactivée','warn'],expired:['Expirée','bad'],deleted:['Supprimée','bad']};
+  return list.map(({p,i})=>{
+    const [label,tone]=states[p.listingState]||['État inconnu','neutral'];
+    const stock=p.quantity===null?['Stock inconnu','']:p.quantity===0?['Épuisé','bad']:[`${p.quantity} en stock`,''];
+    return `<article class="pr-card">
+      <button class="pr-photo" type="button" data-a="productDetail" data-id="${p.id}" aria-label="Voir la fiche de ${esc(p.nom)}">${p.imageUrl?`<img src="${esc(p.imageUrl)}" alt="" loading="lazy">`:'<span>Sans photo</span>'}</button>
+      <div class="pr-body">
+        <div class="pr-line">${badge(label,tone)}<span class="pr-stock ${stock[1]}">${stock[0]}</span></div>
+        <h3>${esc(p.nom)}</h3>
+        <p class="pr-price">${eur(p.v)}</p>
+        <p class="pr-stats">Vendus : ${p.ventes}, vues : ${p.vues??'—'}</p>
+        <div class="pr-actions">${B('Détails','productDetail',p.id)}${p.etsyListingId?B('Modifier','editEtsyListing',p.id):B('Modifier','edit','prod:'+i)}<button class="pr-delete" type="button" data-a="del" data-id="prod:${i}">Supprimer</button></div>
+      </div>
+    </article>`}).join('');
+}
+function renderProducts(){
+  const tabs=Object.entries(productFilters).map(([key,[label,test]])=>`<button type="button" data-a="productFilter" data-id="${key}" aria-pressed="${productFilter===key}">${label} <span>${D.prod.filter(test).length}</span></button>`).join('');
+  const options=[['default','Ordre par défaut'],['sales','Meilleures ventes'],['views','Les plus vus'],['priceUp','Prix croissant'],['priceDown','Prix décroissant'],['stock','Stock le plus bas']].map(([key,label])=>`<option value="${key}" ${productSort===key?'selected':''}>${label}</option>`).join('');
+  return `<div class="pr">
+    <div class="pr-top"><div class="pr-tabs" role="group" aria-label="Filtrer les produits">${tabs}</div><div class="pr-top-actions"><a class="btn" href="https://www.etsy.com/your/shops/me/tools/listings" target="_blank" rel="noopener noreferrer">Annonces sur Etsy ↗</a><button class="btn primary" type="button" data-a="edit" data-id="prod:-1">Ajouter un produit</button></div></div>
+    <div class="pr-tools"><input id="productsSearch" class="input-mini" type="search" placeholder="Rechercher un produit" aria-label="Rechercher un produit" value="${esc(productSearch)}"><select id="productsSort" class="input-mini" aria-label="Trier les produits">${options}</select></div>
+    <div id="productsGrid" class="pr-grid">${productCards()}</div>
+  </div>`;
+}
+document.addEventListener('input',e=>{if(e.target.id==='productsSearch'){productSearch=e.target.value;$('productsGrid').innerHTML=productCards()}});
+document.addEventListener('change',e=>{if(e.target.id==='productsSort'){productSort=e.target.value;$('productsGrid').innerHTML=productCards()}});
+
 function draw(){document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active',n.dataset.v==view));$('title').textContent=V[view][0];$('pageHelp').textContent=pageHelp[view]||'';$('main').innerHTML=etsyPageShortcut(view)+V[view][1]();$('pauseBtn').textContent=paused?'API en pause · Reprendre':'API actives · Mettre en pause';$('pauseBtn').setAttribute('aria-pressed',String(paused));$('pauseBtn').title=paused?'Les appels Etsy et AliExpress sont suspendus pour ce compte.':'Les appels Etsy et AliExpress sont actifs pour ce compte.';$('etsyConnect').disabled=paused;$('etsySync').disabled=paused;$('etsyOrdersSync').disabled=paused;storeSwitch();if(['overview','analytics'].includes(view)&&activeShopId&&financeDataPeriod!=='365'&&!financeLoading)void loadEtsyFinanceData('365',{silent:true});if(['productDetail','editProduct'].includes(view)){const product=D.prod.find(item=>Number(item.id)===Number(selectedProductId));if(product?.etsyListingId)loadEtsyProductDetails(product);if(view==='editProduct')void initializeEtsyEditForm()}if(view==='integrations')loadAliSettings();if(view==='shopSettings')void loadEtsyShopSettings();if(view==='alerts')void loadDiscordAlertSettings();if(view==='admin')loadSiteAdmin();if(view==='createProduct')loadEtsyListingOptionsForForm()}
 const drawBeforeOrderToolbar=draw;
 draw=function(){drawBeforeOrderToolbar();$('etsyOrdersSync').hidden=!(view==='orders'&&etsyOrderSyncAvailable);if(view==='addproduct')updateAdvisorPromptPreview()};
@@ -620,6 +656,7 @@ if(a==='supplierOrder'||a==='shipOrder'){
   $('orderWorkflowFields').innerHTML=supplier?'<label>Référence ou numéro de commande fournisseur (facultatif)<br><input class="input-mini" name="reference" maxlength="200"></label><p class="note">Passe d’abord la commande sur le site du fournisseur. Cette application enregistre ici son suivi, mais ne paie ni ne commande sur AliExpress.</p>':'<label>Transporteur (code accepté par Etsy)<br><input class="input-mini" name="carrierName" required maxlength="100" list="etsyCarriers" placeholder="Ex. colissimo, fedex, 4px"></label><datalist id="etsyCarriers"><option value="colissimo"><option value="chronopost-france"><option value="fedex"><option value="ups"><option value="dhl"><option value="china-post"><option value="4px"></datalist><p><label>Numéro de suivi<br><input class="input-mini" name="trackingCode" required maxlength="200"></label></p><p class="note">Le suivi sera envoyé à Etsy. Etsy peut refuser l’opération si l’accès d’expédition n’est pas activé pour l’application.</p>';
   $('orderWorkflowError').textContent='';$('orderWorkflowDialog').showModal();return;
 }
+if(a==='productFilter'){productFilter=id;draw();return}
 if(a==='productDetail'){selectedProductId=Number(id);listingActionMessage='';view='productDetail';draw();return}
 if(a==='editEtsyListing'){selectedProductId=Number(id);etsyEditFormInitializedFor=null;view='editProduct';draw();window.scrollTo({top:0,behavior:'smooth'});return}
 if(a==='reloadShopSettings'){etsyShopSettingsState={shopId:null,loading:false,data:null,error:''};await loadEtsyShopSettings(true);return}
