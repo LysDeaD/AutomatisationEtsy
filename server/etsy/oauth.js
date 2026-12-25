@@ -663,7 +663,7 @@ export async function processEtsyWebhook(payload) {
       const event = eventType === "order.paid" || eventType === "order.canceled" ? "orders" : "shipments";
       await sendDiscordAlert(shopResult.rows[0].owner_user_id, event, {
         title: eventType === "order.paid" ? "Nouvelle commande Etsy" : eventType === "order.canceled" ? "Commande Etsy annulée" : eventType === "order.shipped" ? "Commande Etsy expédiée" : "Commande Etsy livrée",
-        description: `La commande #${receiptMatch[1]} est maintenant ${orderAction}.`,
+        fields: [{ name: "Commande Etsy", value: `#${receiptMatch[1]}` }, { name: "Statut", value: orderAction }],
         color: eventType === "order.canceled" ? 0xed4245 : 0x57f287
       });
     }
@@ -677,7 +677,7 @@ export async function processEtsyWebhook(payload) {
       const deleted = await pool.query(`UPDATE products SET etsy_listing_state='deleted', etsy_quantity=0, etsy_out_of_stock=TRUE, updated_at=NOW()
         WHERE shop_id=$1 AND etsy_listing_id=$2 AND etsy_listing_state IS DISTINCT FROM 'deleted' RETURNING name`, [shopId, listingId]);
       await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : annonce #${listingId} supprimée.`, shopId);
-      if (deleted.rowCount) await sendDiscordAlert(shopResult.rows[0].owner_user_id, "listings", { title: "Annonce Etsy supprimée", description: `« ${deleted.rows[0].name} » (#${listingId}) a été supprimée sur Etsy.`, color: 0xed4245 });
+      if (deleted.rowCount) await sendDiscordAlert(shopResult.rows[0].owner_user_id, "listings", { title: "Annonce Etsy supprimée", fields: [{ name: "Produit", value: deleted.rows[0].name }, { name: "Annonce", value: `#${listingId}` }], color: 0xed4245 });
       return { ok: true };
     }
     const token = await validAccessToken(shopId);
@@ -701,7 +701,7 @@ export async function processEtsyWebhook(payload) {
     await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : annonce « ${String(item.title || `#${listingId}`).slice(0, 120)} » ${eventType === "listing.created" ? "créée" : "modifiée"}.`, shopId);
     const listingChanged = !listingBefore.rowCount || listingBefore.rows[0].name !== String(item.title || `Etsy listing ${listingId}`).slice(0, 200) || Number(listingBefore.rows[0].sale_price) !== listingPrice(item.price) || listingBefore.rows[0].etsy_listing_state !== String(item.state || "active") || listingBefore.rows[0].etsy_listing_url !== (item.url || null);
     if ((eventType === "listing.created" && !listingBefore.rowCount) || (eventType === "listing.updated" && listingChanged)) {
-      await sendDiscordAlert(shopResult.rows[0].owner_user_id, "listings", { title: eventType === "listing.created" ? "Annonce Etsy créée" : "Annonce Etsy modifiée", description: `« ${String(item.title || `#${listingId}`).slice(0, 180)} »`, color: eventType === "listing.created" ? 0x57f287 : 0x5865f2 });
+      await sendDiscordAlert(shopResult.rows[0].owner_user_id, "listings", { title: eventType === "listing.created" ? "Annonce Etsy créée" : "Annonce Etsy modifiée", fields: [{ name: "Produit", value: String(item.title || `#${listingId}`).slice(0, 180) }, { name: "Annonce", value: `#${listingId}` }], color: eventType === "listing.created" ? 0x57f287 : 0x5865f2 });
     }
     return { ok: true };
   }
@@ -735,7 +735,7 @@ export async function processEtsyWebhook(payload) {
     );
     await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : stock de l’annonce #${listingId} mis à jour (${eventType}).`, shopId);
     if (before.rowCount && after.rowCount && Number(after.rows[0].etsy_quantity) === 0 && Number(before.rows[0].etsy_quantity) > 0) {
-      await sendDiscordAlert(shopResult.rows[0].owner_user_id, "stock", { title: "Rupture de stock Etsy", description: `« ${after.rows[0].name} » (#${listingId}) est épuisé.`, color: 0xed4245 });
+      await sendDiscordAlert(shopResult.rows[0].owner_user_id, "stock", { title: "Rupture de stock Etsy", fields: [{ name: "Produit", value: after.rows[0].name }, { name: "Annonce", value: `#${listingId}` }, { name: "Stock", value: "0 unité" }], color: 0xed4245 });
     }
     return { ok: true };
   }

@@ -330,7 +330,7 @@ router.post("/shops/:shopId/products/:productId/etsy-publish", requireApiActive,
     if (!product.rows[0].etsy_image_url) return res.status(409).json({ error: "Ajoute d’abord une photo à l’annonce Etsy." });
     const result = await publishEtsyListing(req.params.shopId, String(product.rows[0].etsy_listing_id));
     await logUserAction(req.user.id, `Annonce Etsy publiée : « ${product.rows[0].name} ».`, req.params.shopId);
-    await sendDiscordAlert(req.user.id, "listings", { title: "Annonce Etsy publiée", description: `« ${product.rows[0].name} » (#${product.rows[0].etsy_listing_id})`, color: 0x57f287 });
+    await sendDiscordAlert(req.user.id, "listings", { title: "Annonce Etsy publiée", fields: [{ name: "Produit", value: product.rows[0].name }, { name: "Annonce", value: `#${product.rows[0].etsy_listing_id}` }], color: 0x57f287 });
     res.json(result);
   } catch (error) {
     console.error("Etsy listing publish failed:", error.message);
@@ -356,7 +356,7 @@ router.post("/shops/:shopId/products/:productId/etsy-restock", requireApiActive,
     }
     const result = await restockEtsyListing(req.params.shopId, String(product.rows[0].etsy_listing_id), quantity);
     await logUserAction(req.user.id, `Stock Etsy modifié pour « ${product.rows[0].name} » : ${quantity} unité(s) par variante active (${result.quantity} au total).`, req.params.shopId);
-    await sendDiscordAlert(req.user.id, "stock", { title: "Produit restocké sur Etsy", description: `« ${product.rows[0].name} » : ${result.quantity} unité(s) disponibles.`, color: 0x57f287 });
+    await sendDiscordAlert(req.user.id, "stock", { title: "Produit restocké sur Etsy", fields: [{ name: "Produit", value: product.rows[0].name }, { name: "Quantité disponible", value: result.quantity }], color: 0x57f287 });
     res.json(result);
   } catch (error) {
     console.error("Etsy listing restock failed:", error.message);
@@ -771,7 +771,7 @@ router.post("/shops/:shopId/orders/:orderId/complete", async (req, res) => {
       RETURNING external_order_id`, [req.params.orderId,req.params.shopId]);
     if (!completed.rowCount) return res.status(409).json({ error: "Commande introuvable, annulée ou déjà terminée." });
     await logUserAction(req.user.id, `Commande Etsy #${completed.rows[0].external_order_id} marquée terminée sans numéro de suivi dans le site.`, req.params.shopId);
-    await sendDiscordAlert(req.user.id, "orders", { title: "Commande marquée terminée", description: `La commande Etsy #${completed.rows[0].external_order_id} a été marquée terminée sans numéro de suivi.`, color: 0x57f287 });
+    await sendDiscordAlert(req.user.id, "orders", { title: "Commande marquée terminée", description: "Terminée sans numéro de suivi.", fields: [{ name: "Commande Etsy", value: `#${completed.rows[0].external_order_id}` }], color: 0x57f287 });
     res.json({ ok: true, internalOnly: true });
   } catch (error) { console.error("Order manual completion failed:", error.message); res.status(500).json({ error: "Impossible de terminer la commande." }); }
 });
@@ -821,7 +821,7 @@ router.post("/shops/:shopId/orders/:orderId/supplier", async (req, res) => {
     );
     if (!result.rowCount) return res.status(409).json({ error: "Commande introuvable ou déjà expédiée/annulée." });
     await logUserAction(req.user.id, `Commande Etsy #${result.rows[0].external_order_id} enregistrée comme commandée chez le fournisseur${reference ? ` (réf. ${reference})` : ""}.`, req.params.shopId);
-    await sendDiscordAlert(req.user.id, "orders", { title: "Commande fournisseur enregistrée", description: `La commande Etsy #${result.rows[0].external_order_id} est marquée comme commandée chez le fournisseur.`, color: 0x5865f2 });
+    await sendDiscordAlert(req.user.id, "orders", { title: "Commande fournisseur enregistrée", fields: [{ name: "Commande Etsy", value: `#${result.rows[0].external_order_id}` }, ...(reference ? [{ name: "Référence fournisseur", value: reference }] : [])], color: 0x5865f2 });
     res.json({ ok: true });
   } catch (error) { console.error("Supplier order update failed:", error.message); res.status(500).json({ error: "Impossible d’enregistrer l’étape fournisseur." }); }
 });
@@ -841,7 +841,7 @@ router.post("/shops/:shopId/orders/:orderId/ship", requireApiActive, async (req,
        WHERE id=$3 AND shop_id=$4`, [carrierName, trackingCode, req.params.orderId, req.params.shopId]
     );
     await logUserAction(req.user.id, `Commande Etsy #${order.rows[0].external_order_id} expédiée via ${carrierName} (suivi ${trackingCode}).`, req.params.shopId);
-    await sendDiscordAlert(req.user.id, "shipments", { title: "Commande Etsy expédiée", description: `La commande #${order.rows[0].external_order_id} a été expédiée.`, fields: [{ name: "Transporteur", value: carrierName, inline: true }, { name: "Suivi", value: trackingCode, inline: true }], color: 0x57f287 });
+    await sendDiscordAlert(req.user.id, "shipments", { title: "Commande Etsy expédiée", fields: [{ name: "Commande Etsy", value: `#${order.rows[0].external_order_id}` }, { name: "Transporteur", value: carrierName }, { name: "Numéro de suivi", value: trackingCode }], color: 0x57f287 });
     res.json({ ok: true });
   } catch (error) {
     console.error("Etsy shipment update failed:", error.message);

@@ -2,6 +2,30 @@ import { pool } from "./db/index.js";
 import { decryptSecret, encryptSecret } from "./secrets.js";
 
 const allowedEvents = new Set(["orders", "stock", "listings", "shipments", "errors", "supplier_prices"]);
+const eventLabels = {
+  orders: "📦 Commandes", shipments: "🚚 Expéditions", stock: "📦 Stock",
+  listings: "🏷️ Annonces", errors: "⚠️ Erreurs", supplier_prices: "💶 Prix fournisseurs", test: "🔔 Test"
+};
+
+export function buildDiscordEmbed(event, input = {}) {
+  const title = String(input.title || "Alerte boutique").slice(0, 256);
+  const description = String(input.description || "").trim().slice(0, 3000);
+  let remaining = 6000 - title.length - description.length - 100;
+  const fields = [];
+  for (const field of (Array.isArray(input.fields) ? input.fields : []).slice(0, 20)) {
+    const name = String(field.name || "Détail").trim().slice(0, 256) || "Détail";
+    const value = String(field.value ?? "").trim().slice(0, Math.min(1024, remaining - name.length));
+    if (remaining <= name.length || !value) continue;
+    fields.push({ name, value, inline: Boolean(field.inline) && name.length + value.length <= 90 });
+    remaining -= name.length + value.length;
+  }
+  return {
+    author: { name: eventLabels[event] || "Boutique" }, title,
+    ...(description ? { description } : {}), ...(fields.length ? { fields } : {}),
+    color: Number.isInteger(input.color) ? input.color : 0x5865f2,
+    timestamp: new Date().toISOString(), footer: { text: "Automatisation Etsy" }
+  };
+}
 
 export function parseDiscordWebhookUrl(value) {
   let url;
@@ -69,24 +93,12 @@ export async function sendDiscordAlert(userId, event, input) {
     const userIds = mentionChoice.users ? config.mentionUsers.filter(Boolean) : [];
     const roleId = mentionChoice.role ? config.mentionRole : "";
     const mentionTokens = [...userIds.map(id => `<@${id}>`), ...(roleId ? [`<@&${roleId}>`] : [])];
-    const fields = (Array.isArray(input.fields) ? input.fields : []).slice(0, 20).map(field => ({
-      name: String(field.name || "Détail").slice(0, 256),
-      value: String(field.value ?? "—").slice(0, 1024),
-      inline: Boolean(field.inline)
-    }));
     const response = await fetch(webhook, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...(mentionTokens.length ? { content: mentionTokens.join(" "), allowed_mentions: { parse: [], users: userIds, roles: roleId ? [roleId] : [] } } : { allowed_mentions: { parse: [] } }),
-        embeds: [{
-          title: String(input.title || "Alerte boutique").slice(0, 256),
-          description: String(input.description || "").slice(0, 4096),
-          color: Number.isInteger(input.color) ? input.color : 0x5865f2,
-          timestamp: new Date().toISOString(),
-          fields,
-          footer: { text: "Automatisation Etsy" }
-        }]
+        embeds: [buildDiscordEmbed(event, input)]
       }),
       redirect: "error",
       signal: AbortSignal.timeout(8_000)

@@ -6,7 +6,7 @@ import { logUserAction } from "../audit.js";
 import catalogRouter from "./catalog.js";
 import etsyRouter from "./etsy.js";
 import { encryptSecret } from "../secrets.js";
-import { getDiscordAlertConfig, normalizeDiscordAlertSettings, parseDiscordWebhookUrl, saveDiscordAlertConfig } from "../discord.js";
+import { buildDiscordEmbed, getDiscordAlertConfig, normalizeDiscordAlertSettings, parseDiscordWebhookUrl, saveDiscordAlertConfig } from "../discord.js";
 
 const router = Router();
 
@@ -218,13 +218,11 @@ router.post("/alerts/discord/test", async (req, res) => {
           content: [...mentionUsers.map(id => `<@${id}>`), ...(mentionRole ? [`<@&${mentionRole}>`] : [])].join(" "),
           allowed_mentions: { parse: [], users: mentionUsers, roles: mentionRole ? [mentionRole] : [] }
         } : { allowed_mentions: { parse: [] } }),
-        embeds: [{
+        embeds: [buildDiscordEmbed("test", {
           title: "Webhook Discord opérationnel",
           description: "La connexion entre Automatisation Etsy et ce salon Discord fonctionne.",
-          color: 0x5865f2,
-          timestamp: new Date().toISOString(),
-          footer: { text: "Test · Automatisation Etsy" }
-        }]
+          color: 0x5865f2
+        })]
       }),
       redirect: "error",
       signal: AbortSignal.timeout(10_000)

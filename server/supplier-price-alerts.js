@@ -26,9 +26,16 @@ export async function syncSupplierPriceAlerts(userId, shopId, productId = null) 
         RETURNING product_id`,[id,signature]);
       if (!claim.rowCount) continue;
       const simulated = cheapest.is_simulated || chosen?.is_simulated;
+      const euros = amount => new Intl.NumberFormat("fr-FR",{style:"currency",currency:"EUR"}).format(Number(amount));
       const delivered = await sendDiscordAlert(userId,"supplier_prices",{
         title:"Fournisseur moins cher disponible",
-        description:`${simulated ? "Comparaison simulée AliExpress. " : ""}Pour « ${cheapest.product_name} », « ${cheapest.name} » coûte ${Number(cheapest.total).toFixed(2)} € port inclus${chosen ? `, contre ${Number(chosen.total).toFixed(2)} € chez « ${chosen.name} »` : ". Aucun fournisseur n’est sélectionné"}.`,
+        description:simulated ? "Comparaison issue de la simulation AliExpress. Prix port inclus." : "Prix port inclus.",
+        fields:[
+          {name:"Produit",value:cheapest.product_name},
+          {name:"Meilleur prix",value:`${cheapest.name} · ${euros(cheapest.total)}`},
+          {name:"Fournisseur sélectionné",value:chosen ? `${chosen.name} · ${euros(chosen.total)}` : "Aucun"},
+          ...(chosen ? [{name:"Économie par unité",value:euros(Number(chosen.total)-Number(cheapest.total))}] : [])
+        ],
         color:simulated ? 0xf0b232 : 0x57f287
       });
       if (delivered) await pool.query("UPDATE supplier_price_alerts SET notified_at=NOW() WHERE product_id=$1 AND signature=$2",[id,signature]);
