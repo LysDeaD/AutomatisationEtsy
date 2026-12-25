@@ -135,12 +135,12 @@ function orderCountryChart(orders) {
   const colors=['#2563eb','#10b981','#f59e0b','#e11d48','#8b5cf6','#06b6d4','#f97316','#84cc16'];
   let position=0;
   const segments=known.map(([,count],i)=>{const start=position;position+=count/total*100;return colors[i%colors.length]+' '+start+'% '+position+'%'});
-  return '<section class="card order-insights"><h3>Commandes par pays de livraison</h3>'+
-    (total?'<div class="pie" role="img" aria-label="Répartition des commandes par pays" style="background:conic-gradient('+segments.join(',')+')"></div>'+
-      table(['Pays','Commandes','Part'],known.map(([code,count],i)=>[
-        '<i style="background:'+colors[i%colors.length]+'"></i>'+esc(orderCountryName(code)),count,(100*count/total).toFixed(1)+' %'
-      ])):'<p class="note">Aucun pays communiqué par Etsy.</p>')+
-    (missing?'<p class="note">'+missing+' commande(s) sans pays communiqué, exclues du graphique.</p>':'')+'</section>';
+  if(!total)return '<div class="card note">Aucun pays communiqué par Etsy.</div>';
+  return '<div class="card chart-layout"><div class="pie" role="img" aria-label="Répartition des commandes par pays" style="background:conic-gradient('+segments.join(',')+')"></div>'+
+    '<div><h3>Commandes par pays de livraison</h3>'+
+    table(['Pays','Commandes','Part'],known.map(([code,count],i)=>[
+      '<i style="background:'+colors[i%colors.length]+'"></i>'+esc(orderCountryName(code)),count,(100*count/total).toFixed(1)+' %'
+    ]))+(missing?'<p class="note">'+missing+' commande(s) sans pays communiqué, exclues du graphique.</p>':'')+'</div></div>';
 }
 function orderStatisticsChart(orders) {
   const next=orderStatsChartMode==='revenue'?'countries':'revenue';

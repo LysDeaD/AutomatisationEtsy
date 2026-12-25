@@ -65,6 +65,7 @@ test("keeps the existing revenue chart and switches to countries", () => {
   const countries=context.orderStatisticsChart(orders);
   assert.match(countries,/Commandes par pays/);
   assert.match(countries,/data-stat-pie="revenue"/);
-  assert.doesNotMatch(countries,/card chart-layout/);
+  assert.match(countries,/card chart-layout/);
+  assert.ok(countries.includes('</div><div><h3>Commandes par pays'));
   assert.equal((countries.match(/role="img"/g)||[]).length,1);
 });
