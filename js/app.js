@@ -87,8 +87,25 @@ function financeAccountBreakdowns(currency,returnTotals=false){
   const refundTotal=availableRefunds.length?-availableRefunds.reduce((sum,value)=>sum+Math.abs(value),0):ledgerRefunds.reduce((sum,value)=>sum+Math.min(0,value),0);
   const minCreated=Number(financeData.minCreated)||0,maxCreated=Number(financeData.maxCreated)||Infinity;
   const paymentById=new Map(payments.map(payment=>[String(payment.payment_id),payment]));
-  const refundCountAdjustments=refundAdjustments.filter(adjustment=>{const timestamp=Number(adjustment.create_timestamp??adjustment.created_timestamp??adjustment.update_timestamp??adjustment.updated_timestamp);return Number.isFinite(timestamp)&&timestamp>=minCreated&&timestamp<=maxCreated});
-  const refundCount=refundCountAdjustments.length?new Set(refundCountAdjustments.map(adjustment=>{const payment=paymentById.get(String(adjustment.payment_id));return String(payment?.receipt_id??adjustment.payment_id??adjustment.payment_adjustment_id)})).size:new Set(ledger.filter(entry=>/refund/.test(code(entry))).map(entry=>String(entry.reference_id??entry.entry_id))).size;
+  const inPeriod=value=>{if(value===null||value===undefined||value==='')return false;let timestamp=Number(value);if(!Number.isFinite(timestamp))timestamp=Date.parse(value)/1000;else if(timestamp>1e11)timestamp/=1000;return Number.isFinite(timestamp)&&timestamp>=minCreated&&timestamp<=maxCreated};
+  const refundOrders=new Set();
+  for(const payment of payments)for(const adjustment of Array.isArray(payment.payment_adjustments)?payment.payment_adjustments:[]){
+    if(adjustment.is_success===false||!inPeriod(adjustment.create_timestamp??adjustment.created_timestamp??adjustment.update_timestamp??adjustment.updated_timestamp))continue;
+    const amount=adjustmentAmount(adjustment);if(amount===0)continue;
+    const key=payment.receipt_id??payment.payment_id??adjustment.payment_adjustment_id;if(key!==null&&key!==undefined)refundOrders.add(String(key));
+  }
+  // Le journal contient aussi les crédits de frais et les taxes liés aux remboursements.
+  // Ils ne représentent pas des remboursements de commandes supplémentaires.
+  if(!refundOrders.size){
+    const relatedByEntry=new Map((financeData.relatedPayments||[]).filter(item=>item.ledger_entry_id!=null).map(item=>[String(item.ledger_entry_id),item.payment_id]));
+    for(const entry of ledger){
+      const type=norm(entry.ledger_type);if(!/^(refund|refund_gross|payment_refund|purchase_refund)$/.test(type))continue;
+      const date=entry.created_timestamp??entry.create_timestamp??entry.create_date;if(date!=null&&!inPeriod(date))continue;
+      const paymentId=relatedByEntry.get(String(entry.entry_id)),payment=paymentById.get(String(paymentId));
+      const key=payment?.receipt_id??paymentId??entry.reference_id??entry.entry_id;if(key!=null)refundOrders.add(String(key));
+    }
+  }
+  const refundCount=refundOrders.size;
   const adjustmentItems=refundAdjustments.flatMap(adjustment=>Array.isArray(adjustment.payment_adjustment_items)?adjustment.payment_adjustment_items:[]);
   const processingItemCredits=adjustmentItems.filter(item=>/processing_fee|payment_processing/.test(norm(item.adjustment_type))&&item.shop_amount!==null&&item.shop_amount!==undefined).reduce((sum,item)=>sum+Math.abs(financeAmount(item.shop_amount)||0),0);
   const processingFeeAdjustments=refundAdjustments.filter(adjustment=>adjustment.total_fee_adjustment_amount!==null&&adjustment.total_fee_adjustment_amount!==undefined&&payments.some(payment=>String(payment.payment_id)===String(adjustment.payment_id)&&(payment.currency||currency)===currency)).reduce((sum,adjustment)=>sum+Math.abs(financeAmount(adjustment.total_fee_adjustment_amount)||0),0);
