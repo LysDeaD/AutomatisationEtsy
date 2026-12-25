@@ -271,6 +271,7 @@ V.productDetail=['Fiche produit Etsy',()=>{
 let currentStore='main',orderSearch='',orderSort='date-desc';
 let allShopsMode=false,allShopData=[],allShopFinance=[],allShopFinancePeriod='365',allShopFinanceLoading=false,allShopLoadError='',allShopRequest=0,allSelectedProduct=null;
 const glossary={
+'SKU':'Référence interne d’un produit ou d’une variante (Stock Keeping Unit). Par exemple DB-RED-M pour un t-shirt rouge taille M. Elle facilite le suivi du stock et reste facultative sur Etsy. Etsy génère séparément son identifiant d’annonce.',
 'Taux':'Rapport exprimé en pourcentage entre une valeur et une base de référence. Exemple : taux de conversion = commandes / visites × 100.',
 'Marge nette':'Somme restante après déduction du coût fournisseur, du transport et des frais retenus dans cette simulation.',
 'Taux de conversion':'Part des visites qui aboutissent à une commande. Formule : commandes ÷ visites × 100.',
