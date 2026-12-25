@@ -356,7 +356,7 @@ function renderDiscordAlerts(){
   const events={orders:['Commandes','Payées, annulées ou passées chez le fournisseur'],shipments:['Expéditions','Envois et livraisons'],stock:['Stock','Ruptures et restockages Etsy'],listings:['Annonces','Créées, modifiées, publiées ou supprimées'],supplier_prices:['Prix fournisseurs','Un fournisseur devient moins cher qu’un concurrent'],errors:['Erreurs','Échecs de synchronisation Etsy']};
   const canUsers=s.mentionUsersEnabled&&s.mentionUsers?.some(Boolean),canRole=s.mentionRoleEnabled&&s.mentionRole;
   const check=(name,checked,label,extra='')=>`<label class="al-check"><input type="checkbox" name="${name}" aria-label="${label}" ${checked?'checked':''} ${extra}></label>`;
-  const rows=Object.entries(events).map(([key,[title,detail]])=>{const mention=s.eventMentions?.[key]||{};return `<div class="al-row"><div><strong>${title}</strong><span>${detail}</span></div>${check('event_'+key,s.events?.[key]!==false,`Signaler : ${title}`)}${check('mentionUsers_'+key,mention.users,`Mentionner les personnes : ${title}`,`data-alert-mention="users" ${canUsers?'':'disabled'}`)}${check('mentionRole_'+key,mention.role,`Mentionner le rôle : ${title}`,`data-alert-mention="role" ${canRole?'':'disabled'}`)}</div>`}).join('');
+  const rows=Object.entries(events).map(([key,[title,detail]])=>{const mention=s.eventMentions?.[key]||{},signaled=s.events?.[key]!==false;return `<div class="al-row"><div><strong>${title}</strong><span>${detail}</span></div>${check('event_'+key,signaled,`Signaler : ${title}`)}${check('mentionUsers_'+key,signaled&&canUsers&&mention.users,`Mentionner les personnes : ${title}`,`data-alert-mention="users" ${signaled&&canUsers?'':'disabled'}`)}${check('mentionRole_'+key,signaled&&canRole&&mention.role,`Mentionner le rôle : ${title}`,`data-alert-mention="role" ${signaled&&canRole?'':'disabled'}`)}</div>`}).join('');
   const [stateLabel,stateTone]=s.error?['Configuration illisible','bad']:!s.configured?['Non connecté','neutral']:s.enabled?['Alertes actives','ok']:['Alertes coupées','warn'];
   const idInput=(name,value,label)=>`<label for="${name}">${label}<input id="${name}" name="${name}" class="input-mini" inputmode="numeric" maxlength="20" pattern="[0-9]{17,20}" placeholder="17 à 20 chiffres" value="${esc(value||'')}"></label>`;
   return `<div class="al">${renderAlertTasks()}
@@ -619,6 +619,17 @@ document.addEventListener('input',e=>{if(e.target.id==='ap-tag-count'){const fre
 document.addEventListener('input',e=>{if(view==='addproduct'&&e.target.closest('#main')&&(e.target.id==='ap-url'||e.target.id==='ap-tag-count'))updateAdvisorPromptPreview()});
 document.addEventListener('change',e=>{if(view==='addproduct'&&e.target.closest('#main')&&(e.target.id?.startsWith('ap-gen-')||e.target.id==='ap-imperial'||e.target.name?.startsWith('ap-lang-')))updateAdvisorPromptPreview()});
 document.addEventListener('change',async e=>{const t=e.target,{hook}=t.dataset;if(t.dataset.orderProgress){const orderId=t.dataset.orderProgress,value=t.value,bucket=value.startsWith('step:')?'custom':value,stepId=value.startsWith('step:')?value.slice(5):null;t.disabled=true;try{const response=await fetch(`/api/shops/${activeShopId}/orders/${orderId}/progress`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bucket,stepId})}),result=await response.json();if(!response.ok)throw Error(result.error||'Étape non modifiée');await loadLiveOrders();draw()}catch(error){alert(error.message);await loadLiveOrders();draw()}return}if(t.id==='ap-gen-tags')$('ap-tag-panel').hidden=!t.checked;else if(t.id==='ordersSort'){orderSort=t.value;refreshOrdersTable()}else if(t.dataset.mentionToggle==='users'){$('discordUserIds').hidden=!t.checked;document.querySelectorAll('[data-alert-mention="users"]').forEach(input=>input.disabled=!t.checked||![1,2,3].some(index=>document.querySelector(`[name="mentionUser${index}"]`)?.value.trim()))}else if(t.dataset.mentionToggle==='role'){$('discordRoleId').hidden=!t.checked;document.querySelectorAll('[data-alert-mention="role"]').forEach(input=>input.disabled=!t.checked||!$('mentionRole').value.trim())}else if(hook)hooks[hook]=t.value});
+function syncDiscordMentionControls(){
+  const form=$('discordAlertForm');if(!form)return;
+  const users=form.elements.mentionUsersEnabled.checked&&[1,2,3].some(index=>form.elements[`mentionUser${index}`].value.trim());
+  const role=form.elements.mentionRoleEnabled.checked&&Boolean(form.elements.mentionRole.value.trim());
+  form.querySelectorAll('.al-row').forEach(row=>{
+    const signal=row.querySelector('input[name^="event_"]');if(!signal)return;
+    row.querySelectorAll('[data-alert-mention]').forEach(input=>{input.disabled=!signal.checked||!(input.dataset.alertMention==='users'?users:role);if(input.disabled)input.checked=false});
+  });
+}
+document.addEventListener('change',e=>{if(e.target.closest('#discordAlertForm'))syncDiscordMentionControls()});
+document.addEventListener('input',e=>{if(e.target.closest('#discordAlertForm'))syncDiscordMentionControls()});
 document.addEventListener('change',e=>{
   if(e.target.id==='etsyCreateTaxonomyId'){loadEtsyVariationProperties();return}
   const propertyMatch=e.target.id?.match(/^etsyVariationProperty([0-2])$/);
