@@ -103,9 +103,9 @@ function allShopList(){
     '<p class="pr-stats">Vendus : '+p.ventes+' · Vues : '+(p.vues??'—')+'</p>'+
     '<button class="btn small" type="button" data-all-product="'+p.id+'">Consulter</button></div></article>'
   ).join('')+'</div>';
-  if(view==='orders')return table(['Commande','Boutique','Date','Client','Produit','Statut','Avancement','Montant'],
+  if(view==='orders')return table(['Commande','Boutique','Pays','Date','Client','Produit','Statut','Avancement','Montant'],
     [...D.cmd].filter(o=>allMatches(o,[o.num,o.client,o.produit,o.statut].join(' '))).sort((a,b)=>new Date(b.purchaseDate)-new Date(a.purchaseDate)).map(o=>[
-      '#'+esc(o.num),esc(o.shopName),o.purchaseDate?new Date(o.purchaseDate).toLocaleDateString('fr-FR'):'—',esc(o.client),esc(o.produit),esc(o.statut),
+      '#'+esc(o.num),esc(o.shopName),esc(orderCountryName(orderCountryCode(o))),o.purchaseDate?new Date(o.purchaseDate).toLocaleDateString('fr-FR'):'—',esc(o.client),esc(o.produit),esc(o.statut),
       esc(o.isCompleted?'Terminée':o.progressStepName||({new:'Nouvelle',problems:'Problèmes',completed:'Terminée'})[o.progressBucket]||'—'),money(o.montant,o.shopCurrency)
     ]));
   if(view==='suppliers')return table(['Boutique','Produit','Fournisseur','Prix','Port','Sélectionné'],
@@ -134,13 +134,13 @@ function renderAllShopsView(){
       (allProductDetails?productDetailsPanel(p).replace(/<button[^>]*data-a="retryProductDetails"[^>]*>.*?<\/button>/s,''):'<p class="note">'+esc(allProductDetailsError||(!p.etsyListingId?'Aucune fiche Etsy associée.':'Chargement des détails…'))+'</p>');
   }
   if(['products','orders','suppliers'].includes(view))return note+warning+allShopFilterControls()+'<div id="allShopList">'+allShopList()+'</div>';
-  if(view==='alerts')return note+warning+sec('Alertes des boutiques')+allShopList();
+  if(view==='alerts')return note+warning+orderDeadlineAlertPanel(D.cmd)+sec('Alertes des boutiques')+allShopList();
   if(['overview','analytics','finance'].includes(view)){
     const controls=view==='finance'?'<div class="finance-controls"><label>Période <select id="allFinancePeriod" class="input-mini">'+
       [['30','30 derniers jours'],['90','90 derniers jours'],['365','12 derniers mois'],['ytd','Depuis le début de l’année']].map(([value,label])=>'<option value="'+value+'" '+(allShopFinancePeriod===value?'selected':'')+'>'+label+'</option>').join('')+
       '</select></label><button class="btn small" type="button" data-all-refresh '+(paused||allShopFinanceLoading?'disabled':'')+'>Actualiser</button></div>':'';
     return note+warning+(view==='overview'?'<div class="grid grid-3">'+kpi('Commandes enregistrées',D.cmd.length,'text','orders')+kpi('Produits suivis',D.prod.length,'text','products')+kpi('Boutiques',allShopData.length)+'</div>':'')+
-      controls+allFinanceCards()+(view==='analytics'?allShopSalesChart():'')+sec('Répartition par boutique')+allShopBreakdown();
+      controls+allFinanceCards()+(view==='analytics'?orderInsightsAnalytics(D.cmd)+allShopSalesChart():'')+(view==='overview'?orderDeadlineAlertPanel(D.cmd):'')+sec('Répartition par boutique')+allShopBreakdown();
   }
   if(['vocabulary','admin','integrations','addproduct'].includes(view))return note+V[view][1]();
   return note+'<div class="card"><h2>Sélectionne une boutique</h2><p>Cette rubrique permet de modifier les réglages ou les données d’une boutique précise.</p>'+

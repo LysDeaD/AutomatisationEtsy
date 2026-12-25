@@ -1,3 +1,4 @@
+import { orderDetailsFromReceipt } from "../order-insights.js";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { pool } from "../db/index.js";
 import { logUserAction } from "../audit.js";
@@ -657,6 +658,34 @@ export async function processEtsyWebhook(payload) {
          progress_step_id=CASE WHEN EXCLUDED.status='cancelled' AND orders.status<>'cancelled' THEN NULL ELSE orders.progress_step_id END,
          updated_at=NOW() RETURNING status`, [shopId, receiptMatch[1], status]
     );
+    // Refresh the order snapshot without changing the event's status.
+    try {
+      const token = await validAccessToken(shopId);
+      const response = await etsyFetch(API_BASE + "/application/shops/" + externalShopId + "/receipts/" + receiptMatch[1], token);
+      const receipt = response.results?.[0] || response;
+      if (String(receipt.receipt_id) === receiptMatch[1]) {
+        const db = await pool.connect();
+        try {
+          await db.query("BEGIN");
+          const timestamp = Number(receipt.create_timestamp);
+          const purchaseDate = receipt.create_timestamp != null && Number.isFinite(timestamp) && timestamp > 0
+            ? new Date(timestamp * 1000).toISOString() : null;
+          const saved = await db.query(
+            "UPDATE orders SET etsy_order_details=$1::jsonb,purchase_date=COALESCE($2,purchase_date),sale_amount=$3,updated_at=NOW() WHERE shop_id=$4 AND external_order_id=$5 RETURNING id",
+            [JSON.stringify(orderDetailsFromReceipt(receipt)), purchaseDate, listingPrice(receipt.grandtotal), shopId, receiptMatch[1]]
+          );
+          for (const line of Array.isArray(receipt.transactions) ? receipt.transactions : []) {
+            if (line.transaction_id == null || line.listing_id == null) continue;
+            await db.query(
+              "INSERT INTO etsy_order_lines(shop_id,transaction_id,listing_id,quantity,order_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(shop_id,transaction_id) DO UPDATE SET listing_id=EXCLUDED.listing_id,quantity=EXCLUDED.quantity,order_id=EXCLUDED.order_id,updated_at=NOW()",
+              [shopId,String(line.transaction_id),String(line.listing_id),Math.max(0,Number(line.quantity)||0),saved.rows[0].id]
+            );
+          }
+          await db.query("COMMIT");
+        } catch (error) { await db.query("ROLLBACK"); throw error; }
+        finally { db.release(); }
+      }
+    } catch (error) { console.error("Etsy order details refresh failed:", error.message); }
     const orderAction = ({"order.paid":"paiement reçu", "order.shipped":"expédiée", "order.delivered":"livrée", "order.canceled":"annulée"})[eventType];
     await logUserAction(shopResult.rows[0].owner_user_id, `Webhook Etsy : commande #${receiptMatch[1]} ${orderAction}.`, shopId);
     if (!previous.rowCount || previous.rows[0].status !== updatedOrder.rows[0].status) {
@@ -932,8 +961,8 @@ export async function syncShopReceipts(shopId) {
         ? new Date(timestamp * 1000).toISOString()
         : null;
       const savedOrder = await client.query(
-        `INSERT INTO orders (shop_id, external_order_id, customer_label, status, sale_amount, purchase_date, progress_bucket)
-         VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $4='cancelled' THEN 'problems' ELSE 'new' END)
+        `INSERT INTO orders (shop_id, external_order_id, customer_label, status, sale_amount, purchase_date, progress_bucket, etsy_order_details)
+         VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $4='cancelled' THEN 'problems' ELSE 'new' END, $7::jsonb)
          ON CONFLICT (shop_id, external_order_id)
          DO UPDATE SET customer_label = EXCLUDED.customer_label,
            purchase_date = COALESCE(EXCLUDED.purchase_date, orders.purchase_date),
@@ -946,9 +975,9 @@ export async function syncShopReceipts(shopId) {
            progress_step_id = CASE WHEN (EXCLUDED.status = 'cancelled' AND orders.status <> 'cancelled')
                                       OR (orders.status = 'cancelled' AND EXCLUDED.status <> 'cancelled')
                                    THEN NULL ELSE orders.progress_step_id END,
-           sale_amount = EXCLUDED.sale_amount, updated_at = NOW()
+           sale_amount = EXCLUDED.sale_amount, etsy_order_details = EXCLUDED.etsy_order_details, updated_at = NOW()
          RETURNING id`,
-        [shopId, String(receiptId), customer, status, total, purchaseDate]
+        [shopId, String(receiptId), customer, status, total, purchaseDate, JSON.stringify(orderDetailsFromReceipt(receipt))]
       );
       for (const transaction of Array.isArray(receipt.transactions) ? receipt.transactions : []) {
         if (transaction.transaction_id == null || transaction.listing_id == null) continue;

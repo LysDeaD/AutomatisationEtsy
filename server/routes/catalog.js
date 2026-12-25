@@ -796,7 +796,7 @@ router.get("/shops/:shopId/orders", async (req, res) => {
               COALESCE(o.customer_label, 'Client Etsy') AS client,
               CASE o.status WHEN 'received' THEN 'Commande client reçue' WHEN 'supplier_paid' THEN 'Commandée fournisseur'
                 WHEN 'shipped' THEN 'Expédiée' WHEN 'delivered' THEN 'Livrée' WHEN 'cancelled' THEN 'Annulée' ELSE o.status END AS statut,
-              o.sale_amount, o.supplier_order_reference, o.carrier_name, o.tracking_code, o.shipped_at, o.purchase_date, o.created_at,
+              o.sale_amount, o.supplier_order_reference, o.carrier_name, o.tracking_code, o.shipped_at, o.purchase_date, o.created_at, o.etsy_order_details,
               COALESCE(SUM(l.quantity * (f.item_price + f.shipping_price)),0) AS supplier_cost,
               COALESCE(SUM(CASE WHEN l.quantity>0 AND f.id IS NULL THEN l.quantity ELSE 0 END),0)::int AS uncosted_units,
               o.progress_bucket, o.progress_step_id, s.name AS progress_step_name, o.manually_completed_at,

@@ -352,3 +352,10 @@ td.empty{text-align:center;color:var(--text-dim);padding:28px}
 
 .store-switch{flex-wrap:wrap}
 #etsyConnect[hidden],#etsySync[hidden],#etsyOrdersSync[hidden],#pauseBtn[hidden]{display:none!important}
+
+.order-deadline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+.order-detail-facts{display:flex;flex-wrap:wrap;gap:14px 24px;padding:12px 15px;margin:0}
+.order-detail-facts dt{color:var(--text-dim);font-size:12px}
+.order-detail-facts dd{margin:3px 0;font-weight:600}
+.order-insights{margin:12px 0}
+[data-order-deadline-alert]>.card{margin:12px 0}
