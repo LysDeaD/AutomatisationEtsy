@@ -50,21 +50,21 @@ test("alerts exclude completed orders and unknown deadlines", () => {
   assert.equal(context.orderDeadlineInfo({details:null}),null);
 });
 
-test("shows one switchable chart for revenue and countries", () => {
+test("keeps the existing revenue chart and switches to countries", () => {
   Object.assign(context,{
-    allShopsMode:false,financeDataShopId:1,activeShopId:1,
-    financeData:{payments:{results:[{receipt_id:42,posted_gross:1200,shop_currency:"EUR"}]}},
-    liveShops:[{id:1,currency:"EUR"}],financeAmount:value=>value/100,
-    financeMoney:value=>String(value),esc:value=>String(value),
-    table:(headers,rows)=>JSON.stringify([headers,rows])
+    allShopsMode:false,
+    chart:()=>'<div class="card chart-layout"><div role="img"></div><h3>CA brut posté par commande</h3></div>',
+    esc:value=>String(value),table:(headers,rows)=>JSON.stringify([headers,rows])
   });
   const orders=[{details:{country:"FR"}},{details:{country:"DE"}}];
   const revenue=context.orderStatisticsChart(orders);
-  assert.match(revenue,/CA brut posté/);
+  assert.match(revenue,/card chart-layout/);
+  assert.match(revenue,/data-stat-pie="countries"/);
   assert.equal((revenue.match(/role="img"/g)||[]).length,1);
   vm.runInContext("orderStatsChartMode='countries'",context);
   const countries=context.orderStatisticsChart(orders);
   assert.match(countries,/Commandes par pays/);
-  assert.doesNotMatch(countries,/CA brut posté/);
+  assert.match(countries,/data-stat-pie="revenue"/);
+  assert.doesNotMatch(countries,/card chart-layout/);
   assert.equal((countries.match(/role="img"/g)||[]).length,1);
 });
