@@ -285,7 +285,7 @@ const goto=(v)=>{view=v;draw();window.scrollTo({top:0,behavior:'smooth'})};
 const external=(url,label)=>`<a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>`;
 const etsyPageTargets={overview:['https://www.etsy.com/your/shops/me/dashboard','Ouvrir le tableau de bord Etsy'],orders:['https://www.etsy.com/your/orders/sold','Ouvrir les commandes Etsy'],products:['https://www.etsy.com/your/shops/me/tools/listings','Ouvrir les annonces Etsy'],finance:['https://www.etsy.com/your/shops/me/finances/payment-account','Ouvrir les finances Etsy'],analytics:['https://www.etsy.com/your/shops/me/stats','Ouvrir les statistiques Etsy'],createProduct:['https://www.etsy.com/your/shops/me/tools/listings','Ouvrir les annonces Etsy'],addproduct:['https://www.etsy.com/search','Rechercher sur Etsy']};
 function etsyPageShortcut(page){const target=etsyPageTargets[page];if(!target||page==='productDetail'||page==='products')return'';const [href,label]=target;return '<div class="etsy-shortcut-bar"><a class="btn primary" href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+' ↗</a></div>'}
-function storeSwitch(){const sel=$('storeSelect');if(sel)sel.value=currentStore}
+function storeSwitch(){const sel=$('storeSelect');if(!sel)return;sel.value=currentStore;if(!$('addEtsyShop')){const button=document.createElement('button');button.id='addEtsyShop';button.type='button';button.className='btn small';button.textContent='+ Ajouter une boutique Etsy';button.title='Connecte le compte Etsy propriétaire de la boutique à ajouter.';button.addEventListener('click',()=>location.assign('/api/etsy/connect'));sel.after(button)}$('addEtsyShop').disabled=paused}
 function conversion(p){const visits=+(p.visites||Math.max(100,p.ventes*24));return visits?100*p.ventes/visits:0}
 const oldChart=chart;
 chart=function(){const totals=financePaymentTotals(),payments=financeData?.payments?.results||[];if(!totals)return`<div class="card note">${financeLoading?'Chargement des paiements Etsy…':financeError?'Les paiements Etsy sont indisponibles.':'Charge les paiements Etsy depuis la rubrique Finance pour afficher ce graphique.'}</div>`;const grouped=new Map();for(const payment of payments){if((payment.shop_currency||payment.currency)!==totals.currency)continue;const amount=financeAmount(payment.posted_gross??payment.amount_gross)||0;if(amount<=0)continue;const order=D.cmd.find(item=>String(item.num)===String(payment.receipt_id));const label=order?.produit||`Commande #${payment.receipt_id||payment.payment_id}`;grouped.set(label,(grouped.get(label)||0)+amount)}const src=[...grouped].map(([label,amount])=>[label,amount]);const total=src.reduce((sum,item)=>sum+item[1],0);if(!total)return`<div class="card note">Aucun paiement brut posté à répartir sur cette période.</div>`;const cols=['#2563eb','#f59e0b','#10b981','#e11d48','#8b5cf6','#06b6d4','#f97316','#84cc16'];let acc=0;const grad=src.map((item,i)=>{const start=acc/total*100;acc+=item[1];return`${cols[i%cols.length]} ${start}% ${acc/total*100}%`}).join(',');return`<div class="card chart-layout"><div class="pie" role="img" aria-label="Camembert du chiffre d’affaires Etsy brut posté par commande" style="background:conic-gradient(${grad})"></div><div><h3>CA brut posté par commande</h3>${table(['Produit(s) de la commande','CA brut posté','Part'],src.map(item=>[esc(item[0]),financeMoney(item[1]*100,totals.currency),(item[1]/total*100).toFixed(1)+' %']))}<p class="note">Les paiements Etsy sont au niveau de la commande. Les commandes contenant plusieurs produits restent regroupées ensemble.</p></div></div>`};
@@ -332,16 +332,7 @@ function orderStageManager(){return `<details class="card order-manage" ${orderM
 V.orders=['Commandes',()=>`<div class="orders-head"><p class="note">Pour chaque vente : passe la commande chez le fournisseur, puis enregistre le suivi pour l’envoyer à Etsy.</p><a class="btn" href="https://www.etsy.com/messages" target="_blank" rel="noopener noreferrer">Messages Etsy ↗</a></div>${orderProgressPanel()}<div class="orders-controls"><label class="orders-search">Rechercher<input id="ordersSearch" class="input-mini" type="search" value="${esc(orderSearch)}" placeholder="N°, client, produit, statut, suivi…"></label><label class="orders-sort">Trier par<select id="ordersSort" class="input-mini"><option value="date-desc" ${orderSort==='date-desc'?'selected':''}>Date Etsy · plus récente</option><option value="date-asc" ${orderSort==='date-asc'?'selected':''}>Date Etsy · plus ancienne</option><option value="number-asc" ${orderSort==='number-asc'?'selected':''}>Numéro · croissant</option><option value="number-desc" ${orderSort==='number-desc'?'selected':''}>Numéro · décroissant</option><option value="client-asc" ${orderSort==='client-asc'?'selected':''}>Client · A à Z</option><option value="client-desc" ${orderSort==='client-desc'?'selected':''}>Client · Z à A</option><option value="product-asc" ${orderSort==='product-asc'?'selected':''}>Produit · A à Z</option><option value="status-asc" ${orderSort==='status-asc'?'selected':''}>Statut · A à Z</option><option value="amount-asc" ${orderSort==='amount-asc'?'selected':''}>Montant · croissant</option><option value="amount-desc" ${orderSort==='amount-desc'?'selected':''}>Montant · décroissant</option></select></label><span id="ordersCount" class="orders-count">${filteredOrders().length} commande(s)</span></div><div id="ordersTable">${orderRowsHtml()}</div>${orderStageManager()}<dialog id="orderWorkflowDialog"><form id="orderWorkflowForm" method="dialog"><h2 id="orderWorkflowTitle"></h2><div id="orderWorkflowFields"></div><p id="orderWorkflowError" class="note" role="alert"></p><button class="btn primary" id="orderWorkflowSubmit" type="submit">Enregistrer</button> <button class="btn" type="button" data-a="closeOrderWorkflow">Annuler</button></form></dialog>`];
 let orderManageOpen=false;
 document.addEventListener('toggle',e=>{if(e.target.classList?.contains('order-manage'))orderManageOpen=e.target.open},true);
-// Navigation enrichie
-$('storeSelect').addEventListener('change',async e=>{
-  if(!liveShops.length)return;
-  activeShopId=Number(e.target.value);
-  orderStageFilter='all';
-  localStorage.setItem('dc_shop_id',String(activeShopId));
-  currentStore=String(activeShopId);
-  await Promise.all([loadLiveProducts(),loadLiveOrders(),loadLiveSuppliers()]);
-  draw();
-});
+// La sélection est gérée après le chargement de la liste des boutiques.
 
 function renderAlertTasks(){
   const tasks=[
@@ -468,7 +459,18 @@ function uptimeRobotCard(state){
 }
 async function loadAliSettings(){const state=$('aliSettingsState');try{const r=await fetch('/api/integrations/aliexpress'),d=await r.json();if(!r.ok)throw Error(d.error||'État indisponible');state.textContent=d.configured?'Identifiants AliExpress enregistrés pour ce compte.':'Aucun identifiant enregistré : la recherche utilisera la simulation.'}catch(e){state.textContent=e.message}}
 async function loadDiscordAlertSettings(force=false){if(discordAlertState.loading||discordAlertState.loaded&&!force)return;discordAlertState.loading=true;if(view==='alerts')draw();try{const response=await fetch('/api/alerts/discord'),result=await response.json();if(!response.ok)throw Error(result.error||'Configuration Discord indisponible.');discordAlertState={loaded:true,loading:false,configured:Boolean(result.configured),enabled:Boolean(result.enabled),events:result.events||{},mentionUsers:result.mentionUsers||[],mentionRole:result.mentionRole||'',mentionUsersEnabled:Boolean(result.mentionUsersEnabled),mentionRoleEnabled:Boolean(result.mentionRoleEnabled),eventMentions:result.eventMentions||{}}}catch(error){discordAlertState={loaded:true,loading:false,configured:false,enabled:false,events:{},mentionUsers:[],mentionRole:'',mentionUsersEnabled:false,mentionRoleEnabled:false,eventMentions:{},error:error.message}}if(view==='alerts')draw()}
-async function loadEtsyShopSettings(force=false){if(!activeShopId||etsyShopSettingsState.loading||!force&&etsyShopSettingsState.shopId===activeShopId&&(etsyShopSettingsState.data||etsyShopSettingsState.error))return;etsyShopSettingsState={shopId:activeShopId,loading:true,data:null,error:''};draw();try{const response=await fetch(`/api/shops/${activeShopId}/etsy-settings`),result=await response.json();if(!response.ok)throw Error(result.error||'Lecture des réglages Etsy impossible.');etsyShopSettingsState={shopId:activeShopId,loading:false,data:result,error:''}}catch(error){etsyShopSettingsState={shopId:activeShopId,loading:false,data:null,error:error.message}}if(view==='shopSettings')draw()}
+async function loadEtsyShopSettings(force=false){
+  const shopId=activeShopId;
+  if(!shopId||etsyShopSettingsState.shopId===shopId&&(etsyShopSettingsState.loading||!force&&(etsyShopSettingsState.data||etsyShopSettingsState.error)))return;
+  etsyShopSettingsState={shopId,loading:true,data:null,error:''};draw();
+  try{
+    const response=await fetch(`/api/shops/${shopId}/etsy-settings`),result=await response.json();
+    if(!response.ok)throw Error(result.error||'Lecture des réglages Etsy impossible.');
+    if(activeShopId!==shopId)return;
+    etsyShopSettingsState={shopId,loading:false,data:result,error:''};
+  }catch(error){if(activeShopId!==shopId)return;etsyShopSettingsState={shopId,loading:false,data:null,error:error.message}}
+  if(view==='shopSettings')draw();
+}
 function form(k,i){
   edit={k,i,simulated:Boolean(D[k][i]?.simulated)};const o=D[k][i]||{};
   if(k==='prod'&&i<0){
@@ -956,16 +958,20 @@ let liveShops=[];
 let activeShopId=null;
 draw();
 async function loadLiveProducts(){
+  const shopId=activeShopId;
   if(!activeShopId){D.prod=[];return}
-  const response=await fetch(`/api/shops/${activeShopId}/products`);
+  const response=await fetch(`/api/shops/${shopId}/products`);
   const result=await response.json();
+  if(activeShopId!==shopId)return;
   if(!response.ok)throw new Error(result.error||'Chargement des produits impossible');
   D.prod=result.map(p=>({id:Number(p.id),nom:p.nom,v:Number(p.v),ventes:Number(p.ventes),vues:p.vues===null?null:Number(p.vues),quantity:p.etsy_quantity===null?null:Number(p.etsy_quantity),outOfStock:p.etsy_out_of_stock===null?null:Boolean(p.etsy_out_of_stock),listingState:p.etsy_listing_state||'',etsyListingId:p.etsy_listing_id===null?null:String(p.etsy_listing_id),etsyUrl:p.etsy_listing_url||'',imageUrl:p.etsy_image_url||'',dem:p.dem===null?0:Number(p.dem),conc:p.conc===null?0:Number(p.conc),f:p.f||''}));
 }
 async function loadLiveOrders(){
+  const shopId=activeShopId;
   if(!activeShopId){D.cmd=[];return}
-  const [response,stepsResponse,layoutResponse]=await Promise.all([fetch(`/api/shops/${activeShopId}/orders`),fetch(`/api/shops/${activeShopId}/order-progress-steps`),fetch(`/api/shops/${activeShopId}/order-progress-layout`)]);
+  const [response,stepsResponse,layoutResponse]=await Promise.all([fetch(`/api/shops/${shopId}/orders`),fetch(`/api/shops/${shopId}/order-progress-steps`),fetch(`/api/shops/${shopId}/order-progress-layout`)]);
   const [result,steps,layout]=await Promise.all([response.json(),stepsResponse.json(),layoutResponse.ok?layoutResponse.json():Promise.resolve(null)]);
+  if(activeShopId!==shopId)return;
   if(!response.ok)throw new Error(result.error||'Chargement des commandes impossible');
   if(!stepsResponse.ok)throw new Error(steps.error||'Chargement des étapes de commandes impossible');
   orderStages=steps.map(step=>({id:Number(step.id),name:step.name,position:Number(step.position),color:step.color||'#64748B'}));
@@ -973,12 +979,14 @@ async function loadLiveOrders(){
   D.cmd=result.map(order=>({id:Number(order.id),num:order.num,produit:order.produit,quantity:Number(order.quantity)||0,client:order.client,statut:order.statut,montant:Number(order.sale_amount),supplierCost:Number(order.supplier_cost)||0,uncostedUnits:Number(order.uncosted_units)||0,supplierOrderReference:order.supplier_order_reference||'',carrierName:order.carrier_name||'',trackingCode:order.tracking_code||'',shippedAt:order.shipped_at,purchaseDate:order.purchase_date,progressBucket:order.progress_bucket||'new',progressStepId:order.progress_step_id===null?null:Number(order.progress_step_id),progressStepName:order.progress_step_name||'',manuallyCompletedAt:order.manually_completed_at,isCompleted:Boolean(order.is_completed),etsy:true}));
 }
 async function loadLiveSuppliers(){
+  const shopId=activeShopId;
   if(!activeShopId){D.four=[];return}
-  const response=await fetch(`/api/shops/${activeShopId}/suppliers`);
+  const response=await fetch(`/api/shops/${shopId}/suppliers`);
   const result=await response.json();
+  if(activeShopId!==shopId)return;
   if(!response.ok)throw new Error(result.error||'Chargement des fournisseurs impossible');
   D.four=result.map(f=>({id:Number(f.id),productId:Number(f.product_id),produit:f.produit,nom:f.nom,prix:Number(f.prix),port:Number(f.port),jours:f.jours===null?null:Number(f.jours),bloque:f.bloque,url:f.url||'',img:f.img||'',hist:[Number(f.prix)],lit:Number(f.lit||0),selected:f.selected,simulated:Boolean(f.simulated),marketData:f.market_data||[]}));
-  void fetch(`/api/shops/${activeShopId}/supplier-price-alerts/refresh`,{method:'POST'}).then(response=>{if(!response.ok)console.warn('Actualisation des alertes fournisseurs indisponible.')}).catch(()=>{});
+  void fetch(`/api/shops/${shopId}/supplier-price-alerts/refresh`,{method:'POST'}).then(response=>{if(!response.ok)console.warn('Actualisation des alertes fournisseurs indisponible.')}).catch(()=>{});
 }
 function showShopSetup(){
   $('main').innerHTML=`<div class="card"><h2>Connecter Etsy ou créer une boutique</h2><p class="note">Connecte ta boutique Etsy pour importer ses fiches et ses commandes.</p><p><button id="etsyConnectSetup" class="btn primary" type="button">Connecter Etsy</button></p><p class="note">Tu peux aussi créer une boutique manuellement ci-dessous.</p><form id="shopSetupForm"><p><label>Nom de la boutique<br><input name="name" class="input-mini" maxlength="120" required placeholder="Ex. Ma boutique Etsy"></label></p><p><label>Plateforme<br><select name="platform" class="input-mini"><option value="etsy">Etsy</option><option value="manual">Autre / manuel</option></select></label></p><button class="btn primary" type="submit">Créer la boutique</button><p id="shopSetupError" class="note" role="alert"></p></form></div>`;
@@ -1001,48 +1009,65 @@ async function initializeCatalog(){
   const selector=$('storeSelect');
   selector.replaceChildren(...liveShops.map(shop=>{const option=document.createElement('option');option.value=shop.id;option.textContent=shop.name;return option}));
   if(!liveShops.length){activeShopId=null;showShopSetup();return}
-  const stored=Number(localStorage.getItem('dc_shop_id'));
+  const requested=Number(new URLSearchParams(location.search).get('shop'));
+  const stored=liveShops.some(shop=>Number(shop.id)===requested)?requested:Number(localStorage.getItem('dc_shop_id'));
   activeShopId=liveShops.some(shop=>Number(shop.id)===stored)?stored:Number(liveShops[0].id);
   currentStore=String(activeShopId);
   selector.value=String(activeShopId);
-  selector.onchange=async event=>{
-    activeShopId=Number(event.target.value);
-    currentStore=String(activeShopId);
-    localStorage.setItem('dc_shop_id',currentStore);
-    financeData=null;financeDataShopId=null;financeDataPeriod='';financeError='';
-    try{await Promise.all([loadLiveProducts(),loadLiveOrders(),loadLiveSuppliers()]);draw();if(view==='finance')void loadEtsyFinanceData('365',{silent:true})}catch(error){alert(error.message)}
-  };
+  selector.onchange=event=>void switchActiveShop(Number(event.target.value));
   localStorage.setItem('dc_shop_id',currentStore);
   await Promise.all([loadLiveProducts(),loadLiveOrders(),loadLiveSuppliers()]);
   draw();
   if(view==='finance')void loadEtsyFinanceData('365',{silent:true});
 }
+async function switchActiveShop(shopId){
+  if(!liveShops.some(shop=>Number(shop.id)===shopId))return;
+  const selector=$('storeSelect');selector.disabled=true;
+  activeShopId=shopId;currentStore=String(shopId);localStorage.setItem('dc_shop_id',currentStore);
+  orderStageFilter='all';orderStages=[];orderStageLayout=[];orderSearch='';
+  financeRequestId++;financeData=null;financeDataShopId=null;financeDataPeriod='';financeLoading=false;financeError='';
+  etsyShopSettingsState={shopId:null,loading:false,data:null,error:''};
+  productDetailsCacheId=null;productDetailsCache=null;productDetailsError='';productDetailsErrorId=null;etsyEditFormInitializedFor=null;
+  D.prod=[];D.cmd=[];D.four=[];
+  if(['productDetail','editProduct','createProduct'].includes(view))view='products';
+  $('main').innerHTML='<div class="card" role="status">Chargement de la boutique…</div>';
+  try{
+    await Promise.all([loadLiveProducts(),loadLiveOrders(),loadLiveSuppliers()]);
+    await initializeEtsyStatus();draw();
+    if(view==='finance')void loadEtsyFinanceData('365',{silent:true});
+  }catch(error){$('main').innerHTML=`<div class="card"><h2>Chargement impossible</h2><p>${esc(error.message)}</p><button class="btn" id="retryShop">Réessayer</button></div>`;$('retryShop').onclick=()=>void switchActiveShop(shopId)}
+  finally{selector.disabled=false}
+}
 async function initializeEtsyStatus(){
   const response=await fetch('/api/etsy/status');
   if(!response.ok){$('etsyStatus').textContent='Etsy à configurer';return}
   const result=await response.json();
-  const connected=result.connected.length>0;
-  const transactionScope=result.connected.some(shop=>shop.scopes?.includes('transactions_r'));
+  const selected=result.connected.find(shop=>Number(shop.id)===Number(activeShopId));
+  const connected=Boolean(selected);
+  const transactionScope=Boolean(selected?.scopes?.includes('transactions_r'));
   etsyOrderSyncAvailable=transactionScope;
-  const transactionWriteScope=result.connected.some(shop=>shop.scopes?.includes('transactions_w'));
-  const listingWriteScope=result.connected.some(shop=>shop.scopes?.includes('listings_w'));
-  $('etsyStatus').textContent=connected?`Etsy connecté : ${result.connected.map(shop=>shop.name).join(', ')}`:'Etsy non connecté';
+  const transactionWriteScope=Boolean(selected?.scopes?.includes('transactions_w'));
+  const listingWriteScope=Boolean(selected?.scopes?.includes('listings_w'));
+  $('etsyStatus').textContent=connected?`Etsy connecté : ${selected.name}`:'Etsy non connecté pour cette boutique';
   $('appSubtitle').textContent=connected?'Données issues des boutiques Etsy connectées':'Connecte une boutique Etsy pour charger ses données';
   $('etsySync').hidden=!connected;
   $('etsyOrdersSync').hidden=!(view==='orders'&&transactionScope);
   $('etsyConnect').textContent=connected&&!listingWriteScope?'Autoriser la gestion du stock Etsy':connected&&!transactionScope?'Autoriser les commandes Etsy':connected&&!transactionWriteScope?'Autoriser l’expédition Etsy':'Reconnecter Etsy';
 }
 $('etsyConnect').addEventListener('click',()=>location.assign('/api/etsy/connect'));
+async function syncSelectedEtsyShop(type,shopId=activeShopId){
+  if(!shopId)throw Error('Sélectionne une boutique.');
+  const response=await fetch(`/api/shops/${shopId}/etsy-sync`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type})}),result=await response.json();
+  if(!response.ok)throw Error(result.error||'Synchronisation Etsy impossible.');
+  return result.count;
+}
 $('etsySync').addEventListener('click',async event=>{
   const button=event.currentTarget;
   button.disabled=true;
   button.textContent='Synchronisation…';
   try{
-    const response=await fetch('/api/etsy/sync',{method:'POST'});
-    const result=await response.json();
-    if(!response.ok)throw new Error(result.error||'Synchronisation impossible');
-    await initializeCatalog();
-    const count=result.synced.reduce((total,shop)=>total+shop.listings,0);
+    const count=await syncSelectedEtsyShop('listings');
+    await loadLiveProducts();draw();
     alert(`${count} fiche(s) Etsy synchronisée(s) vers Neon.`);
   }catch(error){alert(error.message)}
   finally{button.disabled=false;button.textContent='Synchroniser Etsy'}
@@ -1052,12 +1077,9 @@ $('etsyOrdersSync').addEventListener('click',async event=>{
   button.disabled=true;
   button.textContent='Synchronisation…';
   try{
-    const response=await fetch('/api/etsy/orders/sync',{method:'POST'});
-    const result=await response.json();
-    if(!response.ok)throw new Error(result.error||'Synchronisation des commandes impossible');
+    const count=await syncSelectedEtsyShop('orders');
     await loadLiveOrders();
     if(view==='orders')draw();
-    const count=result.synced.reduce((total,shop)=>total+shop.orders,0);
     alert(`${count} commande(s) Etsy synchronisée(s) vers Neon.`);
   }catch(error){alert(error.message)}
   finally{button.disabled=false;button.textContent='Synchroniser commandes'}
@@ -1079,7 +1101,21 @@ $('etsyOrdersSync').addEventListener('click',async event=>{
   }
   if(authenticated){
     login.hidden=true;
-    try{await initializeApiPause();await initializeCatalog();await initializeEtsyStatus();layout.hidden=false;setInterval(async()=>{if(document.hidden||layout.hidden)return;try{const response=await fetch('/api/automation/api-pause'),result=await response.json();if(response.ok&&paused!==Boolean(result.paused)){paused=Boolean(result.paused);draw()}}catch{}},15000);const params=new URLSearchParams(location.search);if(params.get('etsy')==='connected'){history.replaceState(null,'',location.pathname);if(confirm('Boutique Etsy autorisée. Importer ses annonces et commandes maintenant ?')){try{const listings=await fetch('/api/etsy/sync',{method:'POST'}),ld=await listings.json();if(!listings.ok)throw Error(ld.error||'Import annonces impossible');const orders=await fetch('/api/etsy/orders/sync',{method:'POST'}),od=await orders.json();if(!orders.ok)throw Error(od.error||'Import commandes impossible');await initializeCatalog();alert('Import terminé : '+ld.synced.reduce((n,x)=>n+x.listings,0)+' annonce(s), '+od.synced.reduce((n,x)=>n+x.orders,0)+' commande(s).')}catch(error){alert(error.message)}}}}catch(error){$('main').innerHTML=`<div class="card"><h2>Chargement impossible</h2><p>${esc(error.message)}</p><button class="btn primary" onclick="location.reload()">Réessayer</button></div>`;layout.hidden=false}
+    try{
+      await initializeApiPause();await initializeCatalog();await initializeEtsyStatus();layout.hidden=false;
+      setInterval(async()=>{if(document.hidden||layout.hidden)return;try{const response=await fetch('/api/automation/api-pause'),result=await response.json();if(response.ok&&paused!==Boolean(result.paused)){paused=Boolean(result.paused);draw()}}catch{}},15000);
+      const params=new URLSearchParams(location.search);
+      if(params.get('etsy')==='connected'){
+        history.replaceState(null,'',location.pathname);
+        if(activeShopId&&confirm('Boutique Etsy autorisée. Importer ses annonces et commandes maintenant ?')){
+          const name=liveShops.find(shop=>Number(shop.id)===activeShopId)?.name||'Boutique';
+          const results=await Promise.allSettled([syncSelectedEtsyShop('listings'),syncSelectedEtsyShop('orders')]);
+          await Promise.all([loadLiveProducts(),loadLiveOrders()]);draw();
+          const messages=results.map((result,index)=>result.status==='fulfilled'?`${result.value} ${index?'commande(s)':'annonce(s)'}`:`${index?'Commandes':'Annonces'} : ${result.reason.message}`);
+          alert(`${name} — ${messages.join(' · ')}`);
+        }
+      }
+    }catch(error){$('main').innerHTML=`<div class="card"><h2>Chargement impossible</h2><p>${esc(error.message)}</p><button class="btn primary" onclick="location.reload()">Réessayer</button></div>`;layout.hidden=false}
   }else{
     layout.hidden=true;
     login.hidden=false;

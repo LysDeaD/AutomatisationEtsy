@@ -161,7 +161,7 @@ export async function completeAuthorization(code, state) {
     }
     await client.query("COMMIT");
     for (const shop of connectedShopIds) await logUserAction(ownerId, `Connexion Etsy autorisée pour « ${shop.name} ».`, shop.id);
-    return shops.length;
+    return connectedShopIds.map(shop => Number(shop.id));
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

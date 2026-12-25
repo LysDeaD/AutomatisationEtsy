@@ -51,8 +51,8 @@ router.get("/callback", async (req, res) => {
   const state = String(req.query.state || "");
   if (!code || !state) return res.status(400).send("Etsy authorization response is incomplete.");
   try {
-    await completeAuthorization(code, state);
-    res.redirect("/?etsy=connected");
+    const shopIds = await completeAuthorization(code, state);
+    res.redirect(`/?etsy=connected&shop=${encodeURIComponent(shopIds[0])}`);
   } catch (error) {
     console.error("Etsy OAuth callback failed:", error.message);
     res.redirect("/?etsy=failed");

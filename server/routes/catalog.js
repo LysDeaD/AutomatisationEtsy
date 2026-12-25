@@ -8,8 +8,18 @@ import { requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
 import { sendDiscordAlert } from "../discord.js";
 import { syncSupplierPriceAlerts } from "../supplier-price-alerts.js";
+import { syncActiveListings, syncShopReceipts } from "../etsy/oauth.js";
 
 const router = Router();
+router.post("/shops/:shopId/etsy-sync", requireApiActive, async (req,res)=>{
+  const type=req.body?.type;
+  if(!["listings","orders"].includes(type))return res.status(400).json({error:"Type de synchronisation invalide."});
+  try{
+    const count=type==="listings"?await syncActiveListings(req.params.shopId):await syncShopReceipts(req.params.shopId);
+    await logUserAction(req.user.id,`Synchronisation Etsy de la boutique : ${count} ${type==="listings"?"annonce(s)":"commande(s)"}.`,req.params.shopId);
+    res.json({count});
+  }catch(error){console.error("Shop Etsy sync failed:",error.message);res.status(502).json({error:error.message||"Synchronisation Etsy impossible."})}
+});
 router.param("shopId", async (req, res, next, shopId) => {
   try {
     const owned = await pool.query("SELECT 1 FROM shops WHERE id=$1 AND owner_user_id=$2", [shopId, req.user.id]);
