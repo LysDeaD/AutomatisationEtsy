@@ -99,28 +99,83 @@ function orderDispatchStats(orders) {
   }
   return {total:eligible.length,tracked,shipped,onTime,late,estimatedOnTime,unknown};
 }
-function orderInsightsAnalytics(orders) {
-  const stats=orderDispatchStats(orders), countries=new Map();
-  for (const order of orders.filter(o=>o.statut!=='Annulée')) {
-    const code=orderCountryCode(order);countries.set(code,(countries.get(code)||0)+1);
-  }
-  const known=[...countries].filter(([code])=>code).sort((a,b)=>b[1]-a[1]);
-  const total=known.reduce((n,[,count])=>n+count,0), missing=countries.get('')||0;
-  const colors=['#2563eb','#10b981','#f59e0b','#e11d48','#8b5cf6','#06b6d4','#f97316','#84cc16'];
+let orderStatsChartMode='revenue',orderStatsCurrency='';
+function orderStatsPieRows(rows,heading,firstLabel,valueLabel,formatValue) {
+  const colors=['#2563eb','#10b981','#f59e0b','#e11d48','#8b5cf6','#06b6d4','#f97316','#84cc16','#64748b'];
+  const sorted=rows.filter(row=>Number.isFinite(row.value)&&row.value>0).sort((a,b)=>b.value-a.value);
+  const items=sorted.length>8?[...sorted.slice(0,8),{label:'Autres',value:sorted.slice(8).reduce((n,r)=>n+r.value,0)}]:sorted;
+  const total=items.reduce((n,row)=>n+row.value,0);
+  if(!total)return '<p class="note">Aucune donnée disponible pour cette répartition.</p>';
   let position=0;
-  const segments=known.map(([,count],i)=>{const start=position;position+=count/total*100;return colors[i%colors.length]+' '+start+'% '+position+'%'});
-  const percent=stats.total?(100*stats.tracked/stats.total).toFixed(1)+' %':'—';
+  const segments=items.map((item,i)=>{const start=position;position+=item.value/total*100;return colors[i]+' '+start+'% '+position+'%'});
+  return '<h3>'+esc(heading)+'</h3><div class="pie" role="img" aria-label="'+esc(heading)+'" style="background:conic-gradient('+segments.join(',')+')"></div>'+
+    table([firstLabel,valueLabel,'Part'],items.map((item,i)=>[
+      '<i style="background:'+colors[i]+'"></i>'+esc(item.label),formatValue(item.value),(100*item.value/total).toFixed(1)+' %'
+    ]));
+}
+function orderStatsRevenueRows() {
+  const sources=allShopsMode?allShopFinance.map(item=>({data:item.data,shop:item.shop})):
+    financeData&&financeDataShopId===activeShopId?[{data:financeData,shop:liveShops.find(shop=>Number(shop.id)===Number(activeShopId))}]:[];
+  const currencies=new Map();
+  for(const {data,shop} of sources)for(const payment of data.payments?.results||[]){
+    const currency=payment.shop_currency||payment.currency||shop?.currency;
+    const value=financeAmount(payment.posted_gross??payment.amount_gross);
+    if(!currency||value===null||value<=0)continue;
+    if(!currencies.has(currency))currencies.set(currency,new Map());
+    const rows=currencies.get(currency),key=String(shop?.id)+':'+String(payment.receipt_id??payment.payment_id);
+    const current=rows.get(key)||{label:(allShopsMode&&shop?shop.name+' · ':'')+(payment.receipt_id?'#'+payment.receipt_id:'Paiement #'+(payment.payment_id??'—')),value:0};
+    current.value+=value;rows.set(key,current);
+  }
+  return currencies;
+}
+function orderStatisticsChart(orders) {
+  const next=orderStatsChartMode==='revenue'?'countries':'revenue';
+  const button='<button class="btn small" type="button" data-stat-pie="'+next+'">Afficher '+(next==='countries'?'les pays':'le CA')+'</button>';
+  let content='';
+  if(orderStatsChartMode==='countries'){
+    const countries=new Map();let missing=0;
+    for(const order of orders.filter(o=>o.statut!=='Annulée')){
+      const code=orderCountryCode(order);
+      if(!code){missing++;continue}
+      countries.set(code,(countries.get(code)||0)+1);
+    }
+    content=orderStatsPieRows([...countries].map(([code,value])=>({label:orderCountryName(code),value})),
+      'Commandes par pays de livraison','Pays','Commandes',value=>value.toLocaleString('fr-FR'))+
+      '<p class="note">Commandes synchronisées hors annulations.</p>'+(missing?'<p class="note">'+missing+' commande(s) sans pays communiqué, exclues du graphique.</p>':'');
+  }else{
+    const currencies=orderStatsRevenueRows(),codes=[...currencies.keys()];
+    if(!codes.includes(orderStatsCurrency))orderStatsCurrency=codes[0]||'';
+    const selector=codes.length>1?'<label>Devise <select class="input-mini" data-stat-currency>'+codes.map(code=>
+      '<option value="'+esc(code)+'" '+(code===orderStatsCurrency?'selected':'')+'>'+esc(code)+'</option>').join('')+'</select></label>':'';
+    const rows=[...(currencies.get(orderStatsCurrency)?.values()||[])];
+    content=selector+orderStatsPieRows(rows,'CA brut posté par commande','Commande','Montant',value=>financeMoney(value*100,orderStatsCurrency))+
+      '<p class="note">Montants bruts des paiements Etsy chargés sur la période financière.</p>';
+  }
+  return '<section class="card order-insights"><div class="section-row"><h2>Répartition</h2><div role="group" aria-label="Choisir le graphique">'+
+    button+'</div></div><div id="orderStatsChartContent">'+content+'</div></section>';
+}
+function orderInsightsAnalytics(orders) {
+  const stats=orderDispatchStats(orders);
   return '<section class="card order-insights"><h2>Expéditions</h2><div class="grid grid-3">'+
-    kpi('Commandes avec suivi',percent)+kpi('Expédiées à temps · dates Etsy',stats.onTime)+kpi('Expédiées en retard · dates Etsy',stats.late)+
+    kpi('Commandes avec suivi',stats.total?(100*stats.tracked/stats.total).toFixed(1)+' %':'—')+
+    kpi('Expédiées à temps · dates Etsy',stats.onTime)+kpi('Expédiées en retard · dates Etsy',stats.late)+
     '</div><p class="note">'+stats.tracked+' / '+stats.total+' commandes non annulées, hors articles numériques. '+
     stats.shipped+' expédiées. '+stats.estimatedOnTime+' à temps selon un délai estimé ; '+stats.unknown+' sans comparaison fiable. La date de notification Etsy peut servir de date d’expédition lorsque la date par article est absente.</p></section>'+
-    '<section class="card order-insights"><h2>Commandes par pays de livraison</h2>'+
-    (total?'<div class="pie" role="img" aria-label="Répartition des commandes par pays" style="background:conic-gradient('+segments.join(',')+')"></div>'+
-      table(['Pays','Commandes','Part'],known.map(([code,count],i)=>[
-        '<i style="background:'+colors[i%colors.length]+'"></i>'+esc(orderCountryName(code)),count,(100*count/total).toFixed(1)+' %'
-      ])):'<p class="note">Aucun pays communiqué par Etsy.</p>')+
-    (missing?'<p class="note">'+missing+' commande(s) sans pays communiqué, exclues du graphique.</p>':'')+'</section>';
+    orderStatisticsChart(orders);
 }
+document.addEventListener('click',event=>{
+  const button=event.target.closest('[data-stat-pie]');
+  if(!button)return;
+  event.preventDefault();orderStatsChartMode=button.dataset.statPie;
+  const section=button.closest('.order-insights');
+  if(section)section.outerHTML=orderStatisticsChart(D.cmd);
+});
+document.addEventListener('change',event=>{
+  if(!event.target.matches('[data-stat-currency]'))return;
+  orderStatsCurrency=event.target.value;
+  const section=event.target.closest('.order-insights');
+  if(section)section.outerHTML=orderStatisticsChart(D.cmd);
+});
 function orderDetailsHtml(order) {
   const details=order.details, lines=details?.transactions||[], shipments=details?.shipments||[];
   const country=orderCountryName(orderCountryCode(order));

@@ -140,7 +140,7 @@ function renderAllShopsView(){
       [['30','30 derniers jours'],['90','90 derniers jours'],['365','12 derniers mois'],['ytd','Depuis le début de l’année']].map(([value,label])=>'<option value="'+value+'" '+(allShopFinancePeriod===value?'selected':'')+'>'+label+'</option>').join('')+
       '</select></label><button class="btn small" type="button" data-all-refresh '+(paused||allShopFinanceLoading?'disabled':'')+'>Actualiser</button></div>':'';
     return note+warning+(view==='overview'?'<div class="grid grid-3">'+kpi('Commandes enregistrées',D.cmd.length,'text','orders')+kpi('Produits suivis',D.prod.length,'text','products')+kpi('Boutiques',allShopData.length)+'</div>':'')+
-      controls+allFinanceCards()+(view==='analytics'?orderInsightsAnalytics(D.cmd)+allShopSalesChart():'')+(view==='overview'?orderDeadlineAlertPanel(D.cmd):'')+sec('Répartition par boutique')+allShopBreakdown();
+      controls+allFinanceCards()+(view==='analytics'?orderInsightsAnalytics(D.cmd):'')+(view==='overview'?orderDeadlineAlertPanel(D.cmd):'')+sec('Répartition par boutique')+allShopBreakdown();
   }
   if(['vocabulary','admin','integrations','addproduct'].includes(view))return note+V[view][1]();
   return note+'<div class="card"><h2>Sélectionne une boutique</h2><p>Cette rubrique permet de modifier les réglages ou les données d’une boutique précise.</p>'+
@@ -189,15 +189,4 @@ function allFinanceHistory(group){
     table(['Boutique','Date','Type','Montant'],entries.map(({shop,entry})=>[
       esc(shop.name),financeDate(entry.create_date??entry.created_timestamp),esc(financeLabel(entry.description||entry.ledger_type)),financeMoney(entry.amount,entry.currency)
     ]))+'</details>';
-}
-
-function allShopSalesChart(){
-  const colors=['#2563eb','#10b981','#f59e0b','#e11d48','#8b5cf6','#06b6d4'];
-  const values=allShopData.map(item=>({name:item.shop.name,units:item.products.reduce((n,p)=>n+(p.ventes||0),0)}));
-  const total=values.reduce((n,item)=>n+item.units,0);
-  if(!total)return '<p class="note">Aucune unité vendue à afficher.</p>';
-  let position=0;
-  const segments=values.map((item,i)=>{const start=position;position+=item.units/total*100;return colors[i%colors.length]+' '+start+'% '+position+'%'});
-  return '<div class="card"><h2>Unités vendues par boutique</h2><div class="pie" role="img" aria-label="Répartition des unités vendues par boutique" style="background:conic-gradient('+segments.join(',')+')"></div>'+
-    table(['Boutique','Unités','Part'],values.map((item,i)=>['<i style="background:'+colors[i%colors.length]+'"></i>'+esc(item.name),item.units,(item.units/total*100).toFixed(1)+' %']))+'</div>';
 }

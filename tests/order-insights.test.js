@@ -18,7 +18,7 @@ test("captures Etsy order details without address lines", () => {
   assert.equal(JSON.stringify(details).includes("private"),false);
 });
 
-const context = vm.createContext({document:{},setInterval(){},Date,Intl});
+const context = vm.createContext({document:{addEventListener(){}},setInterval(){},Date,Intl});
 vm.runInContext(readFileSync(new URL("../js/order-insights.js",import.meta.url),"utf8"),context);
 test("deadlines use Etsy date first and label working-day estimates", () => {
   const result=context.orderLineDeadline({purchaseDate:"2026-12-18T12:00:00Z"},
@@ -48,4 +48,23 @@ test("alerts exclude completed orders and unknown deadlines", () => {
   assert.equal(context.orderDeadlineInfo(order,Date.parse("2026-12-22T00:00:00Z")).state,"late");
   assert.equal(context.orderDeadlineInfo({...order,isCompleted:true}).state,"finished");
   assert.equal(context.orderDeadlineInfo({details:null}),null);
+});
+
+test("shows one switchable chart for revenue and countries", () => {
+  Object.assign(context,{
+    allShopsMode:false,financeDataShopId:1,activeShopId:1,
+    financeData:{payments:{results:[{receipt_id:42,posted_gross:1200,shop_currency:"EUR"}]}},
+    liveShops:[{id:1,currency:"EUR"}],financeAmount:value=>value/100,
+    financeMoney:value=>String(value),esc:value=>String(value),
+    table:(headers,rows)=>JSON.stringify([headers,rows])
+  });
+  const orders=[{details:{country:"FR"}},{details:{country:"DE"}}];
+  const revenue=context.orderStatisticsChart(orders);
+  assert.match(revenue,/CA brut posté/);
+  assert.equal((revenue.match(/role="img"/g)||[]).length,1);
+  vm.runInContext("orderStatsChartMode='countries'",context);
+  const countries=context.orderStatisticsChart(orders);
+  assert.match(countries,/Commandes par pays/);
+  assert.doesNotMatch(countries,/CA brut posté/);
+  assert.equal((countries.match(/role="img"/g)||[]).length,1);
 });
