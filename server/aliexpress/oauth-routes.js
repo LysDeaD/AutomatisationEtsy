@@ -12,7 +12,7 @@ const safeText = value => typeof value === "string" ? value.trim() : "";
 
 async function tokenRequest(apiMethod, credentials, values) {
   const params = { app_key: credentials.appKey, timestamp: String(Date.now()), sign_method: "sha256", ...values };
-  const source = apiMethod + Object.keys(params).sort().map(key => key + params[key]).join("");
+  const source = "/" + apiMethod + Object.keys(params).sort().map(key => key + params[key]).join("");
   params.sign = createHmac("sha256", credentials.appSecret).update(source, "utf8").digest("hex").toUpperCase();
   const url = new URL("https://api-sg.aliexpress.com/rest/" + apiMethod);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
@@ -29,19 +29,18 @@ async function persistCredentials(userId, credentials) {
 async function readIntegration(userId) {
   const result = await pool.query("SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'", [userId]);
   if (!result.rowCount) return null;
-  try {
-    const credentials = JSON.parse(decryptSecret(result.rows[0].credentials_encrypted));
-    if (credentials.accessToken && credentials.refreshToken && credentials.expiresAt && credentials.expiresAt < Date.now() + 1800000 && (!credentials.refreshExpiresAt || credentials.refreshExpiresAt > Date.now())) {
-      const refreshed = await tokenRequest("auth/token/refresh", credentials, { refresh_token: credentials.refreshToken });
-      credentials.accessToken = refreshed.access_token;
-      credentials.refreshToken = refreshed.refresh_token || credentials.refreshToken;
-      credentials.expiresAt = refreshed.expires_in ? Date.now() + Number(refreshed.expires_in) * 1000 : null;
-      credentials.refreshExpiresAt = refreshed.refresh_expires_in ? Date.now() + Number(refreshed.refresh_expires_in) * 1000 : credentials.refreshExpiresAt;
-      await persistCredentials(userId, credentials);
-    }
-    return credentials;
-  }
+  let credentials;
+  try { credentials = JSON.parse(decryptSecret(result.rows[0].credentials_encrypted)); }
   catch { throw new Error("La configuration AliExpress enregistrée est illisible. Enregistre à nouveau tes identifiants."); }
+  if (credentials.accessToken && credentials.refreshToken && credentials.expiresAt && credentials.expiresAt < Date.now() + 1800000 && (!credentials.refreshExpiresAt || credentials.refreshExpiresAt > Date.now())) {
+    const refreshed = await tokenRequest("auth/token/refresh", credentials, { refresh_token: credentials.refreshToken });
+    credentials.accessToken = refreshed.access_token;
+    credentials.refreshToken = refreshed.refresh_token || credentials.refreshToken;
+    credentials.expiresAt = refreshed.expires_in ? Date.now() + Number(refreshed.expires_in) * 1000 : null;
+    credentials.refreshExpiresAt = refreshed.refresh_expires_in ? Date.now() + Number(refreshed.refresh_expires_in) * 1000 : credentials.refreshExpiresAt;
+    await persistCredentials(userId, credentials);
+  }
+  return credentials;
 }
 
 // OAuth callback: state is short-lived, single-use and bound to the account that initiated it.
