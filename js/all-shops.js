@@ -112,11 +112,11 @@ function allShopList(){
     ]));
   }
   if(view==='suppliers')return table(['Boutique','Produit','Fournisseur','Prix','Port','Sélectionné'],
-    D.four.filter(f=>allMatches(f,[f.produit,f.nom].join(' '))).map(f=>[esc(f.shopName),esc(f.produit),esc(f.nom),money(f.prix,f.shopCurrency),money(f.port,f.shopCurrency),f.selected?'Oui':'Non']));
+    D.four.filter(f=>!f.simulated&&allMatches(f,[f.produit,f.nom].join(' '))).map(f=>[esc(f.shopName),esc(f.produit),esc(f.nom),money(f.prix,f.shopCurrency),money(f.port,f.shopCurrency),f.selected?'Oui':'Non']));
   if(view==='alerts'){
     const issues=D.cmd.filter(o=>o.progressBucket==='problems'&&!o.isCompleted).map(o=>[esc(o.shopName),'Commande #'+esc(o.num),'Problème de commande']);
     for(const p of D.prod){
-      const suppliers=D.four.filter(f=>f.productId===p.id&&!f.bloque?.includes('Oui')),chosen=suppliers.find(f=>f.selected),cheapest=[...suppliers].sort((a,b)=>cost(a)-cost(b))[0];
+      const suppliers=D.four.filter(f=>!f.simulated&&f.productId===p.id&&!f.bloque?.includes('Oui')),chosen=suppliers.find(f=>f.selected),cheapest=[...suppliers].sort((a,b)=>cost(a)-cost(b))[0];
       if(chosen&&cheapest&&cost(cheapest)<cost(chosen)-0.005)issues.push([esc(p.shopName),esc(p.nom),'Fournisseur moins cher : '+esc(cheapest.nom)]);
     }
     return table(['Boutique','Élément','Alerte'],issues);

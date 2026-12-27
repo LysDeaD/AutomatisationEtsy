@@ -98,7 +98,7 @@ router.get("/shops/:shopId/products", async (req, res) => {
               p.competition_score AS conc, p.selected_supplier_id,
               s.name AS f, p.created_at, p.updated_at
        FROM products p
-       LEFT JOIN suppliers s ON s.id = p.selected_supplier_id
+       LEFT JOIN suppliers s ON s.id = p.selected_supplier_id AND s.is_simulated=FALSE
        WHERE p.shop_id = $1
        ORDER BY p.id`,
       [req.params.shopId]
@@ -537,7 +537,7 @@ router.post("/shops/:shopId/suppliers/lookup", requireApiActive, async (req, res
     const saved = await pool.query("SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]);
     const credentials = saved.rowCount ? JSON.parse(decryptSecret(saved.rows[0].credentials_encrypted)) : null;
     const result = await lookupAliExpressProduct(productUrl, credentials);
-    await logUserAction(req.user.id, `Conseiller produit AliExpress consulté${result.productId ? ` (ID ${result.productId})` : ""}${result.simulated ? " avec des données simulées" : " avec les données disponibles de l’API"}.`, req.params.shopId);
+    await logUserAction(req.user.id, `Conseiller produit AliExpress consulté${result.productId ? ` (ID ${result.productId})` : ""} avec les données disponibles de l’API.`, req.params.shopId);
     res.json(result);
   } catch (error) {
     console.error("AliExpress product lookup failed:", error.message);
@@ -560,7 +560,6 @@ router.post("/shops/:shopId/suppliers", async (req, res) => {
   const shipping = Number(req.body?.shipping || 0);
   const days = req.body?.days === "" || req.body?.days == null ? null : Number(req.body.days);
   const disputes = Number(req.body?.disputes || 0);
-  const simulated = req.body?.isSimulated === true;
   const marketData = Array.isArray(req.body?.marketData) ? req.body.marketData : [];
   if (!asPositiveId(productId) || !name || name.length > 200 ||
       !Number.isFinite(price) || price < 0 || !Number.isFinite(shipping) || shipping < 0 ||
@@ -576,10 +575,10 @@ router.post("/shops/:shopId/suppliers", async (req, res) => {
     const inserted = await client.query(
       `INSERT INTO suppliers (product_id, name, product_url, image_url, item_price, shipping_price, delivery_days, dispute_percent, is_simulated, market_data)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) RETURNING id`,
-      [productId, name, url, image, price, shipping, days, disputes, simulated, JSON.stringify(marketData)]
+      [productId, name, url, image, price, shipping, days, disputes, false, JSON.stringify(marketData)]
     );
     await client.query("COMMIT");
-    await logUserAction(req.user.id, `Fournisseur ajouté : « ${name} » pour « ${product.rows[0].name} » (${price.toFixed(2)} + ${shipping.toFixed(2)} de port).${simulated ? " Données simulées." : ""}`, req.params.shopId);
+    await logUserAction(req.user.id, `Fournisseur ajouté : « ${name} » pour « ${product.rows[0].name} » (${price.toFixed(2)} + ${shipping.toFixed(2)} de port).`, req.params.shopId);
     await syncSupplierPriceAlerts(req.user.id,req.params.shopId,productId);
     res.status(201).json({ id: Number(inserted.rows[0].id) });
   } catch (error) {
@@ -597,19 +596,18 @@ router.put("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
   const price = Number(req.body?.price), shipping = Number(req.body?.shipping || 0);
   const days = req.body?.days === "" || req.body?.days == null ? null : Number(req.body.days);
   const disputes = Number(req.body?.disputes || 0), blocked = req.body?.blocked === true;
-  const simulated = req.body?.isSimulated === true;
   const marketData = Array.isArray(req.body?.marketData) ? req.body.marketData : [];
   if (!name || name.length > 200 || !Number.isFinite(price) || price < 0 || !Number.isFinite(shipping) || shipping < 0 ||
       (days !== null && (!asNonNegativeInt(days) || days > 365)) || !Number.isFinite(disputes) || disputes < 0 || disputes > 100 ||
       (url && !/^https:\/\//i.test(url)) || (image && !/^https:\/\//i.test(image))) return res.status(400).json({ error: "Invalid supplier fields" });
   try {
-    const previous=await pool.query(`SELECT f.item_price+f.shipping_price AS total FROM suppliers f JOIN products p ON p.id=f.product_id WHERE p.shop_id=$1 AND f.id=$2`,[req.params.shopId,req.params.supplierId]);
+    const previous=await pool.query(`SELECT f.item_price+f.shipping_price AS total FROM suppliers f JOIN products p ON p.id=f.product_id WHERE p.shop_id=$1 AND f.id=$2 AND f.is_simulated=FALSE`,[req.params.shopId,req.params.supplierId]);
     if(!previous.rowCount)return res.status(404).json({error:"Supplier not found"});
     const result = await pool.query(
       `UPDATE suppliers f SET name=$1, product_url=$2, image_url=$3, item_price=$4, shipping_price=$5,
          delivery_days=$6, dispute_percent=$7, blocked=$8, is_simulated=$9, market_data=$10::jsonb, updated_at=NOW()
-       FROM products p WHERE f.product_id=p.id AND p.shop_id=$11 AND f.id=$12 RETURNING f.id,f.product_id,f.name,p.name AS product_name`,
-      [name, url, image, price, shipping, days, disputes, blocked, simulated, JSON.stringify(marketData), req.params.shopId, req.params.supplierId]
+       FROM products p WHERE f.product_id=p.id AND p.shop_id=$11 AND f.id=$12 AND f.is_simulated=FALSE RETURNING f.id,f.product_id,f.name,p.name AS product_name`,
+      [name, url, image, price, shipping, days, disputes, blocked, false, JSON.stringify(marketData), req.params.shopId, req.params.supplierId]
     );
     if (!result.rowCount) return res.status(404).json({ error: "Supplier not found" });
     await logUserAction(req.user.id, `Fournisseur modifié : « ${result.rows[0].name} » pour « ${result.rows[0].product_name} » (${price.toFixed(2)} + ${shipping.toFixed(2)} de port).`, req.params.shopId);
@@ -626,7 +624,7 @@ router.post("/shops/:shopId/suppliers/:supplierId/select", async (req, res) => {
   try {
     const result = await pool.query(
       `UPDATE products p SET selected_supplier_id=f.id, updated_at=NOW()
-       FROM suppliers f WHERE f.product_id=p.id AND p.shop_id=$1 AND f.id=$2 AND f.blocked=FALSE
+       FROM suppliers f WHERE f.product_id=p.id AND p.shop_id=$1 AND f.id=$2 AND f.blocked=FALSE AND f.is_simulated=FALSE
        RETURNING p.id,p.name AS product_name,f.name AS supplier_name`, [req.params.shopId, req.params.supplierId]
     );
     if (!result.rowCount) return res.status(404).json({ error: "Available supplier not found" });
@@ -806,9 +804,9 @@ router.get("/shops/:shopId/orders", async (req, res) => {
        LEFT JOIN products p ON p.shop_id=o.shop_id AND p.etsy_listing_id=l.listing_id
        LEFT JOIN LATERAL (
          SELECT supplier.id,supplier.item_price,supplier.shipping_price FROM suppliers supplier
-         WHERE supplier.product_id=p.id AND supplier.blocked=FALSE
+         WHERE supplier.product_id=p.id AND supplier.blocked=FALSE AND supplier.is_simulated=FALSE
            AND (supplier.id=p.selected_supplier_id OR (p.selected_supplier_id IS NULL AND
-             (SELECT COUNT(*) FROM suppliers only_supplier WHERE only_supplier.product_id=p.id AND only_supplier.blocked=FALSE)=1))
+             (SELECT COUNT(*) FROM suppliers only_supplier WHERE only_supplier.product_id=p.id AND only_supplier.blocked=FALSE AND only_supplier.is_simulated=FALSE)=1))
          ORDER BY supplier.id LIMIT 1
        ) f ON TRUE
        WHERE o.shop_id=$1 GROUP BY o.id,s.id ORDER BY o.created_at DESC,o.id DESC`, [req.params.shopId]

@@ -15,14 +15,14 @@ function supplierState(p){
 
 function supplierMarkets(f){
   if(!f.marketData?.length)return'';
-  return `<details class="sp-markets"><summary>Prix selon le pays de livraison</summary>${f.simulated?'<p class="note">Données fictives.</p>':''}<ul>${f.marketData.map(m=>`<li><span>${esc(m.country)}</span><span>${m.price==null?'—':`${Number(m.price).toFixed(2)} ${esc(m.currency||'€')}`}${m.deliveryDays?`, ${esc(m.deliveryDays)} j`:''}</span></li>`).join('')}</ul></details>`;
+  return `<details class="sp-markets"><summary>Prix selon le pays de livraison</summary><ul>${f.marketData.map(m=>`<li><span>${esc(m.country)}</span><span>${m.price==null?'—':`${Number(m.price).toFixed(2)} ${esc(m.currency||'€')}`}${m.deliveryDays?`, ${esc(m.deliveryDays)} j`:''}</span></li>`).join('')}</ul></details>`;
 }
 
 function supplierRow(p,f){
   const i=D.four.indexOf(f),gain=marge(p.v,cost(f)),chosen=supplierChosen(p,f),blocked=f.bloque==='Oui';
   const link=/^https:/.test(f.url)?f.url:'https://www.aliexpress.com/wholesale?SearchText='+encodeURIComponent(p.nom+' '+f.nom);
   return `<li class="sp-row${chosen?' sp-chosen':''}${blocked?' sp-blocked':''}">
-    <div class="sp-name">${thumb(f.nom,f.img)}<div><b>${esc(f.nom)}</b><div>${chosen?badge('Utilisé'):''} ${blocked?badge('Bloqué','bad'):''} ${f.simulated?badge('Données fictives','warn'):''}</div></div></div>
+    <div class="sp-name">${thumb(f.nom,f.img)}<div><b>${esc(f.nom)}</b><div>${chosen?badge('Utilisé'):''} ${blocked?badge('Bloqué','bad'):''}</div></div></div>
     <dl class="sp-figures">
       <div><dt>Tu paies</dt><dd>${eur(cost(f))}</dd><small>${eur(f.prix)} + ${eur(f.port)} de port</small></div>
       <div><dt>Tu gagnes</dt><dd class="${gain.pc<seuil()?'sp-bad':'sp-good'}">${eur(gain.n)}</dd><small>${gain.pc.toFixed(1)} % du prix de vente</small></div>
@@ -45,8 +45,14 @@ V.suppliers=['Fournisseurs',()=>{
   const tab=(key,label)=>`<button type="button" class="btn small${supplierFilter===key?' primary':''}" data-sf="${key}" aria-pressed="${supplierFilter===key}">${label}</button>`;
   return `<div class="sp-page"><p class="sp-lead">Pour chaque produit, choisis chez qui l’acheter. « Tu gagnes » est le prix de vente moins l’achat, le port et les frais estimés.</p>
     <div class="sp-filters">${tab('all',`Tous les produits (${D.prod.length})`)}${tab('todo',`À régler (${todo.length})`)}</div>
-    ${shown.map(supplierProduct).join('')||`<div class="card note">${D.prod.length?'Rien à régler pour le moment.':'Ajoute d’abord un produit pour pouvoir lui associer un fournisseur.'}</div>`}</div>`;
+    ${legacySupplierNotice()}${shown.map(supplierProduct).join('')||`<div class="card note">${D.prod.length?'Rien à régler pour le moment.':'Ajoute d’abord un produit pour pouvoir lui associer un fournisseur.'}</div>`}</div>`;
 }];
+
+function legacySupplierNotice(){
+  const old=D.four.filter(f=>f.simulated);
+  if(!old.length)return '';
+  return '<details class="card"><summary>Anciennes données de simulation ('+old.length+')</summary><p>Ces fiches sont exclues des calculs et des alertes. Ajoute les fournisseurs réels avant de supprimer les anciennes fiches.</p><ul>'+old.map(f=>'<li>'+esc(f.produit)+' · '+esc(f.nom)+' '+B('Supprimer','del','four:'+D.four.indexOf(f),'danger')+'</li>').join('')+'</ul></details>';
+}
 
 function supplierFields(o){
   const product=o.produit||supplierPreset,field=(label,name,value,attrs)=>`<label>${label}<input class="input-mini" name="${name}" value="${esc(value)}" ${attrs}></label>`;
@@ -55,7 +61,7 @@ function supplierFields(o){
     ${field('Lien AliExpress','url',o.url,'type="url" placeholder="https://…"')}
     <p><button class="btn small" type="button" data-a="lookupAli" ${paused?'disabled':''}>${paused?'API en pause':'Remplir à partir du lien'}</button></p><div id="aliLookupStatus" class="note" role="status"></div>
     ${field('Nom du fournisseur','nom',o.nom,'required')}
-    <div class="sp-pair">${field('Prix de l’article (€)','prix',o.prix,'type="number" min="0" step="0.01" required')}${field('Frais de port (€)','port',o.port??0,'type="number" min="0" step="0.01" required')}</div>
+    <div class="sp-pair">${field('Prix de l’article (€)','prix',o.prix,'type="number" min="0" step="0.01" required')}${field('Frais de port (€)','port',o.port??'','type="number" min="0" step="0.01" required')}</div>
     ${field('Délai de livraison en jours (facultatif)','jours',o.jours,'type="number" min="0" max="365" step="1"')}
     ${field('Lien d’une image (facultatif)','img',o.img,'type="url"')}
     <label>Bloquer ce fournisseur ?<select class="input-mini" name="bloque"><option ${o.bloque==='Oui'?'':'selected'}>Non</option><option ${o.bloque==='Oui'?'selected':''}>Oui</option></select></label>`;

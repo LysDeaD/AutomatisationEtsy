@@ -1,3 +1,4 @@
+import { summarizeSkuPrices } from "./prices.js";
 import { createHmac } from "node:crypto";
 
 const endpoint = "https://eco.taobao.com/router/rest";
@@ -73,10 +74,7 @@ async function lookupCountry(productId, country, { appKey, appSecret, accessToke
   if (!base) throw new Error(`AliExpress n’a pas renvoyé la fiche pour ${country}.`);
   const skuRows = result.ae_item_sku_info_dtos?.ae_item_sku_info_d_t_o;
   const skus = Array.isArray(skuRows) ? skuRows : skuRows ? [skuRows] : [];
-  const prices = skus.map(sku => Number(sku.offer_sale_price ?? sku.sku_price)).filter(price => Number.isFinite(price) && price >= 0);
-  const originalPrices = skus.map(sku => Number(sku.sku_price)).filter(price => Number.isFinite(price) && price > 0);
-  const originalPrice = originalPrices.length ? Math.min(...originalPrices) : null;
-  const salePrice = prices.length ? Math.min(...prices) : null;
+  const priceSummary = summarizeSkuPrices(skus, base.currency_code || TARGET_CURRENCY);
   const store = result.ae_store_info || {};
   const imageString = result.ae_multimedia_info_dto?.image_urls || "";
   const image = imageString.split(";").find(Boolean) || "";
@@ -140,10 +138,7 @@ async function lookupCountry(productId, country, { appKey, appSecret, accessToke
   };
   return {
     country,
-    price: salePrice,
-    originalPrice,
-    discountPercent: originalPrice && salePrice !== null && originalPrice > salePrice ? Math.round((1 - salePrice / originalPrice) * 100) : 0,
-    currency: skus[0]?.currency_code || base.currency_code || TARGET_CURRENCY,
+    ...priceSummary,
     deliveryDays: Number(result.logistics_info_dto?.delivery_time) || null,
     skuCount: skus.length,
     productId: String(base.product_id || productId),
@@ -159,13 +154,7 @@ export async function lookupAliExpressProduct(productUrl, userCredentials = null
   const productId = extractAliExpressProductId(productUrl);
   const credentials = userCredentials ? { appKey:userCredentials.appKey, appSecret:userCredentials.appSecret, accessToken:userCredentials.accessToken } : null;
   const configured = credentials?.appKey && credentials?.appSecret && credentials?.accessToken;
-  if (!configured) {
-    const samples = { DE: [10.49, 16], US: [11.99, 22], FR: [9.99, 15], BR: [13.49, 28], KR: [12.49, 20] };
-    const markets = REFERENCE_COUNTRIES.map(country => ({ country, price: samples[country][0], currency: TARGET_CURRENCY, deliveryDays: samples[country][1] }));
-    return { simulated: true, name: "Fournisseur AliExpress (simulation)", productId, url: productUrl,
-      price: 9.99, currency: TARGET_CURRENCY, deliveryDays: 15, image: "", skuCount: 1,
-      markets, failedMarkets: 0 };
-  }
+  if (!configured) throw new Error("Configure tes identifiants AliExpress dans Connexion API pour consulter un produit.");
   const settled = await Promise.allSettled(REFERENCE_COUNTRIES.map(country => lookupCountry(productId, country, credentials)));
   const markets = settled.filter(item => item.status === "fulfilled").map(item => item.value);
   if (!markets.length) {
@@ -175,7 +164,6 @@ export async function lookupAliExpressProduct(productUrl, userCredentials = null
   const primary = markets.find(market => market.country === "FR") || markets[0];
   return {
     ...primary,
-    simulated: false,
     url: `https://www.aliexpress.com/item/${primary.productId || productId}.html`,
     markets,
     failedMarkets: settled.filter(item => item.status === "rejected").length,
