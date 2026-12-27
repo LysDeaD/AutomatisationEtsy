@@ -26,7 +26,7 @@ async function tokenRequest(apiMethod, credentials, values) {
 async function persistCredentials(userId, credentials) {
   await pool.query("INSERT INTO user_integrations(user_account_id,provider,credentials_encrypted) VALUES($1,$2,$3) ON CONFLICT(user_account_id,provider) DO UPDATE SET credentials_encrypted=EXCLUDED.credentials_encrypted,updated_at=NOW()", [userId, "aliexpress", encryptSecret(JSON.stringify(credentials))]);
 }
-async function readIntegration(userId) {
+export async function getAliExpressCredentials(userId) {
   const result = await pool.query("SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'", [userId]);
   if (!result.rowCount) return null;
   let credentials;
@@ -56,7 +56,7 @@ router.get("/callback", async (req, res) => {
     if (!consumed.rowCount) return res.redirect("/?aliexpress=state-error");
     if (!code || code.length > 4096 || req.query.error) return res.redirect("/?aliexpress=denied");
     const userId = consumed.rows[0].user_account_id;
-    const credentials = await readIntegration(userId);
+    const credentials = await getAliExpressCredentials(userId);
     if (!credentials?.appKey || !credentials?.appSecret) return res.redirect("/?aliexpress=config-error");
     const redirectUri = credentials.redirectUri || callbackUrl(req);
     let token;
