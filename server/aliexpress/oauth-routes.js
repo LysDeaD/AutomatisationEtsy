@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { pool } from "../db/index.js";
 import { encryptSecret, decryptSecret } from "../secrets.js";
 import { requireAuth } from "../auth.js";
@@ -10,10 +10,37 @@ const callbackUrl = req => process.env.ALIEXPRESS_REDIRECT_URI || `${req.protoco
 const hashState = value => createHash("sha256").update(value).digest("hex");
 const safeText = value => typeof value === "string" ? value.trim() : "";
 
+async function tokenRequest(apiMethod, credentials, values) {
+  const params = { app_key: credentials.appKey, timestamp: String(Date.now()), sign_method: "sha256", ...values };
+  const source = apiMethod + Object.keys(params).sort().map(key => key + params[key]).join("");
+  params.sign = createHmac("sha256", credentials.appSecret).update(source, "utf8").digest("hex").toUpperCase();
+  const url = new URL("https://api-sg.aliexpress.com/rest/" + apiMethod);
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
+  const response = await fetch(url, { headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15000) });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error("AliExpress token endpoint HTTP " + response.status);
+  const data = payload?.aliexpress_top_auth_token_create_response?.token_result || payload?.aliexpress_top_auth_token_refresh_response?.token_result || payload?.data || payload?.result || payload;
+  if (String(data?.code ?? "0") !== "0" || !data?.access_token) throw new Error(data?.msg || data?.message || data?.sub_msg || "AliExpress n’a pas retourné de jeton d’accès.");
+  return data;
+}
+async function persistCredentials(userId, credentials) {
+  await pool.query("INSERT INTO user_integrations(user_account_id,provider,credentials_encrypted) VALUES($1,$2,$3) ON CONFLICT(user_account_id,provider) DO UPDATE SET credentials_encrypted=EXCLUDED.credentials_encrypted,updated_at=NOW()", [userId, "aliexpress", encryptSecret(JSON.stringify(credentials))]);
+}
 async function readIntegration(userId) {
   const result = await pool.query("SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'", [userId]);
   if (!result.rowCount) return null;
-  try { return JSON.parse(decryptSecret(result.rows[0].credentials_encrypted)); }
+  try {
+    const credentials = JSON.parse(decryptSecret(result.rows[0].credentials_encrypted));
+    if (credentials.accessToken && credentials.refreshToken && credentials.expiresAt && credentials.expiresAt < Date.now() + 1800000 && (!credentials.refreshExpiresAt || credentials.refreshExpiresAt > Date.now())) {
+      const refreshed = await tokenRequest("auth/token/refresh", credentials, { refresh_token: credentials.refreshToken });
+      credentials.accessToken = refreshed.access_token;
+      credentials.refreshToken = refreshed.refresh_token || credentials.refreshToken;
+      credentials.expiresAt = refreshed.expires_in ? Date.now() + Number(refreshed.expires_in) * 1000 : null;
+      credentials.refreshExpiresAt = refreshed.refresh_expires_in ? Date.now() + Number(refreshed.refresh_expires_in) * 1000 : credentials.refreshExpiresAt;
+      await persistCredentials(userId, credentials);
+    }
+    return credentials;
+  }
   catch { throw new Error("La configuration AliExpress enregistrée est illisible. Enregistre à nouveau tes identifiants."); }
 }
 
@@ -33,19 +60,9 @@ router.get("/callback", async (req, res) => {
     const credentials = await readIntegration(userId);
     if (!credentials?.appKey || !credentials?.appSecret) return res.redirect("/?aliexpress=config-error");
     const redirectUri = credentials.redirectUri || callbackUrl(req);
-    const response = await fetch("https://api-sg.aliexpress.com/auth/token/create", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ app_key: credentials.appKey, app_secret: credentials.appSecret, code }),
-      redirect: "error",
-      signal: AbortSignal.timeout(15000)
-    });
-    const payload = await response.json().catch(() => ({}));
-    const token = payload?.access_token ? payload : payload?.data?.access_token ? payload.data : payload?.result?.access_token ? payload.result : null;
-    if (!response.ok || !token?.access_token) {
-      console.error("AliExpress OAuth token exchange failed:", response.status, payload?.error || payload?.message || payload?.code || "invalid token response");
-      return res.redirect("/?aliexpress=token-error");
-    }
+    let token;
+    try { token = await tokenRequest("auth/token/create", credentials, { code }); }
+    catch (error) { console.error("AliExpress OAuth token exchange failed:", error.message); return res.redirect("/?aliexpress=token-error"); }
     const saved = {
       ...credentials,
       accessToken: token.access_token,
@@ -55,10 +72,7 @@ router.get("/callback", async (req, res) => {
       sellerId: token.seller_id || token.user_id || null,
       account: token.account || null
     };
-    await pool.query(
-      "INSERT INTO user_integrations(user_account_id,provider,credentials_encrypted) VALUES($1,'aliexpress',$2) ON CONFLICT(user_account_id,provider) DO UPDATE SET credentials_encrypted=EXCLUDED.credentials_encrypted,updated_at=NOW()",
-      [userId, encryptSecret(JSON.stringify(saved))]
-    );
+    await persistCredentials(userId, saved);
     await logUserAction(userId, "Compte AliExpress autorisé via OAuth.");
     return res.redirect("/?aliexpress=connected");
   } catch (error) {
