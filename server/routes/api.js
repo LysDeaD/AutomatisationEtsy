@@ -6,6 +6,7 @@ import { logUserAction } from "../audit.js";
 import catalogRouter from "./catalog.js";
 import etsyRouter from "./etsy.js";
 import { encryptSecret } from "../secrets.js";
+import aliExpressOAuthRouter from "../aliexpress/oauth-routes.js";
 import { buildDiscordEmbed, getDiscordAlertConfig, normalizeDiscordAlertSettings, parseDiscordWebhookUrl, saveDiscordAlertConfig } from "../discord.js";
 
 const router = Router();
@@ -29,6 +30,7 @@ router.post("/auth/register", registerAccount);
 router.post("/auth/login", login);
 router.post("/auth/logout", logout);
 router.use("/etsy", etsyRouter);
+router.use("/integrations/aliexpress", aliExpressOAuthRouter);
 router.use(requireAuth);
 
 router.get("/site-admin/overview", requireSiteAdmin, async (_req, res) => {
@@ -143,18 +145,6 @@ router.post("/automation/api-pause", async (req, res) => {
     res.status(503).json({ error: error.code === "42703" ? "Applique la migration 014_user_api_pause.sql dans Neon." : "Impossible de modifier l’état des connexions API." });
   }
 });
-
-router.get("/integrations/aliexpress", async (req, res) => {
-  try { const result=await pool.query("SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]); res.json({configured:Boolean(result.rowCount)}); }
-  catch(error){console.error("AliExpress settings read failed:",error.message);res.status(500).json({error:"Impossible de lire la configuration AliExpress"});}
-});
-router.put("/integrations/aliexpress", async (req, res) => {
-  const {appKey,appSecret,accessToken}=req.body||{};
-  if([appKey,appSecret,accessToken].some(value=>typeof value!=="string"||!value.trim()||value.length>10000)) return res.status(400).json({error:"Renseigne la clé, le secret et le jeton AliExpress."});
-  try { const credentials_encrypted=encryptSecret(JSON.stringify({appKey:appKey.trim(),appSecret:appSecret.trim(),accessToken:accessToken.trim()})); await pool.query(`INSERT INTO user_integrations(user_account_id,provider,credentials_encrypted) VALUES($1,'aliexpress',$2) ON CONFLICT(user_account_id,provider) DO UPDATE SET credentials_encrypted=EXCLUDED.credentials_encrypted,updated_at=NOW()`,[req.user.id,credentials_encrypted]); await logUserAction(req.user.id,"Identifiants AliExpress enregistrés ou remplacés."); res.json({ok:true}); }
-  catch(error){console.error("AliExpress settings save failed:",error.message);res.status(500).json({error:"Impossible d’enregistrer les identifiants chiffrés; vérifie la clé Render et la migration 007."});}
-});
-router.delete("/integrations/aliexpress", async (req,res)=>{try{const result=await pool.query("DELETE FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]);if(result.rowCount)await logUserAction(req.user.id,"Identifiants AliExpress supprimés.");res.json({ok:true});}catch(error){console.error("AliExpress settings delete failed:",error.message);res.status(500).json({error:"Suppression impossible"});}});
 
 router.get("/integrations/etsy", async (req, res) => {
   try { const result=await pool.query("SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='etsy'",[req.user.id]); res.json({configured:Boolean(result.rowCount)}); }
