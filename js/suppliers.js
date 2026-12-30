@@ -15,7 +15,14 @@ function supplierState(p){
 
 function supplierMarkets(f){
   if(!f.marketData?.length)return'';
-  return `<details class="sp-markets"><summary>Prix selon le pays de livraison</summary><ul>${f.marketData.map(m=>`<li><span>${esc(m.country)}</span><span>${m.price==null?'—':`${Number(m.price).toFixed(2)} ${esc(m.currency||'€')}`}${m.deliveryDays?`, ${esc(m.deliveryDays)} j`:''}</span></li>`).join('')}</ul></details>`;
+  return `<details class="sp-markets"><summary>Prix et livraison de la page importée</summary><ul>${f.marketData.map(m=>`<li><span>${esc(m.country)}</span><span>${m.price==null?'—':`${Number(m.price).toFixed(2)} ${esc(m.currency||'€')}`}${m.deliveryDays?`, ${esc(m.deliveryDays)} j`:''}</span></li>`).join('')}</ul></details>`;
+}
+
+function supplierImportedDetails(f){
+  const d=f.marketData?.find(m=>m.productDetails)?.productDetails;if(!d)return "";
+  const variants=(d.variants||[]).map(v=>"<li>"+esc(v.id)+" · "+(v.price==null?"Prix inconnu":esc(v.price)+" "+esc(d.currency||""))+" · Stock "+esc(v.stock??"inconnu")+"</li>").join("");
+  const attributes=(d.attributes||[]).map(a=>"<li>"+esc(a.name)+" · "+(a.values||[]).map(v=>esc(v.name)).join(", ")+"</li>").join("");
+  return '<details class="sp-markets"><summary>Fiche AliExpress importée</summary><p>'+esc(d.title)+'</p><h4>Caractéristiques</h4>'+(attributes?'<ul>'+attributes+'</ul>':'<p>Non disponibles</p>')+'<h4>Variantes</h4>'+(variants?'<ul>'+variants+'</ul>':'<p>Non disponibles</p>')+'</details>';
 }
 
 function supplierRow(p,f){
@@ -29,7 +36,7 @@ function supplierRow(p,f){
       <div><dt>Livraison</dt><dd>${f.jours==null?'—':esc(f.jours)+' j'}</dd><small>${f.lit?esc(f.lit)+' % de litiges':'Aucun litige enregistré'}</small></div>
     </dl>
     <div class="sp-actions">${!chosen&&!blocked?B('Utiliser ce fournisseur','use',f.id,'primary'):''}${external(link,'Voir sur AliExpress')}${B('Modifier','edit','four:'+i)}${B('Supprimer','del','four:'+i,'danger')}</div>
-    ${supplierMarkets(f)}</li>`;
+    ${supplierMarkets(f)}${supplierImportedDetails(f)}</li>`;
 }
 
 function supplierProduct(p){

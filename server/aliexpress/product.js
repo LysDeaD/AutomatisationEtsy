@@ -1,171 +1,124 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { summarizeSkuPrices } from "./prices.js";
-import { createHmac } from "node:crypto";
 
-const endpoint = "https://eco.taobao.com/router/rest";
-const method = "aliexpress.ds.product.get";
-// Representative markets for cross-country product-price and delivery-time comparison.
-const REFERENCE_COUNTRIES = ["DE", "US", "FR", "BR", "KR"];
-const TARGET_CURRENCY = "EUR";
-const TARGET_LANGUAGE = "FR";
-
-function config() {
-  const { ALIEXPRESS_APP_KEY, ALIEXPRESS_APP_SECRET, ALIEXPRESS_ACCESS_TOKEN } = process.env;
-  if (!ALIEXPRESS_APP_KEY || !ALIEXPRESS_APP_SECRET || !ALIEXPRESS_ACCESS_TOKEN) {
-    throw new Error("Configure ALIEXPRESS_APP_KEY, ALIEXPRESS_APP_SECRET and ALIEXPRESS_ACCESS_TOKEN in Render");
-  }
-  return { appKey: ALIEXPRESS_APP_KEY, appSecret: ALIEXPRESS_APP_SECRET, accessToken: ALIEXPRESS_ACCESS_TOKEN };
-}
+const bridge = fileURLToPath(new URL("./importer_bridge.py", import.meta.url));
+let running = false;
 
 export function extractAliExpressProductId(value) {
   let url;
   try { url = new URL(String(value)); } catch { throw new Error("Colle un lien produit AliExpress valide."); }
-  if (url.protocol !== "https:" || !/(^|\.)aliexpress\.(?:com|us|ru|es|fr|it|de|nl|pl|pt|tr|kr|jp|br|mx|au|ca|co\.uk)$/i.test(url.hostname)) {
+  if (url.protocol !== "https:" || !/^(?:[a-z0-9-]+\.)*aliexpress\.(?:com|us|ru|es|fr|it|de|nl|pl|pt|tr|kr|jp|br|mx|au|ca|co\.uk)$/i.test(url.hostname)) {
     throw new Error("Le lien doit être une adresse HTTPS d’AliExpress.");
   }
-  const match = url.pathname.match(/(?:\/item\/)?(\d{8,})(?:\.html)?/i) || url.pathname.match(/\/item\/(\d+)/i);
-  const id = match?.[1] || url.searchParams.get("productId") || url.searchParams.get("product_id");
-  if (!id || !/^\d{8,}$/.test(id)) throw new Error("Je n’ai pas trouvé l’identifiant produit dans ce lien AliExpress.");
+  const id = url.pathname.match(/\/item\/(\d{8,24})(?:\.html)?(?:\/|$)/i)?.[1]
+    || url.searchParams.get("productId") || url.searchParams.get("product_id");
+  if (!id || !/^\d{8,24}$/.test(id)) throw new Error("Identifiant produit introuvable dans ce lien.");
   return id;
 }
 
-function sign(params, secret) {
-  const data = method + Object.keys(params).sort().map(key => `${key}${params[key]}`).join("");
-  return createHmac("sha256", secret).update(data, "utf8").digest("hex").toUpperCase();
+function amount(value) {
+  if (value == null || String(value).trim() === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
-function asList(value) { return Array.isArray(value) ? value : value ? [value] : []; }
-
-function plainText(value, maxLength = 12000) {
-  return String(value || "")
-    .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&amp;/gi, "&")
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-    .replace(/<\/(?:p|div|li|h[1-6]|tr|br)\s*>/gi, "\n").replace(/<[^>]*>/g, " ")
-    .replace(/&nbsp;|&#160;/gi, " ").replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([\da-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
-    .replace(/[\t ]+/g, " ").replace(/\n\s*/g, "\n").trim().slice(0, maxLength);
+function imageUrl(value) {
+  try {
+    const url = new URL(String(value).startsWith("//") ? "https:" + value : value);
+    return ["https:", "http:"].includes(url.protocol) ? url.href.replace(/^http:/, "https:") : null;
+  } catch { return null; }
 }
 
-async function lookupCountry(productId, country, { appKey, appSecret, accessToken }) {
-  const params = {
-    app_key: appKey,
-    format: "json",
-    method,
-    session: accessToken,
-    sign_method: "sha256",
-    ship_to_country: country,
-    target_currency: TARGET_CURRENCY,
-    target_language: TARGET_LANGUAGE,
-    timestamp: new Date().toISOString().replace("T", " ").replace(/\.\d{3}Z$/, ""),
-    v: "2.0",
-    product_id: productId,
+export function normalizeImportedProduct(payload, id) {
+  const product = payload?.product;
+  if (!product || !product.name) throw new Error("AliExpress n’a pas fourni de fiche produit exploitable.");
+  const currency = String(product.currency || "").toUpperCase();
+  const skus = Array.isArray(product.skus) ? product.skus : [];
+  const props = Array.isArray(product.props) ? product.props : [];
+  const variants = skus.map(sku => ({
+    id: String(sku.id), price: amount(sku.calculated_price),
+    originalPrice: amount(sku.full_price), discountPrice: amount(sku.discount_price),
+    stock: amount(sku.available_count), options: (sku.prop_values || []).map(pair => {
+      const prop = props.find(p => String(p.id) === String(pair.prop_id));
+      const value = prop?.values?.find(v => String(v.id) === String(pair.value_id));
+      return { name: prop?.name || null, value: value?.name || null, ...pair };
+    }),
+  }));
+  const summary = summarizeSkuPrices(variants.map(v => ({
+    offer_sale_price: v.price, sku_price: v.originalPrice, currency_code: currency
+  })), currency || "UNKNOWN");
+  const images = (Array.isArray(product.images) ? product.images : []).map(imageUrl).filter(Boolean);
+  const raw = payload.raw || {};
+  const freight = raw.webGeneralFreightCalculateComponent?.originalLayoutResultList?.[0]?.bizData || {};
+  const shippingCurrency = freight.displayCurrency || freight.currency || currency;
+  const shipping = shippingCurrency === currency ? amount(product.shipping_fee) : null;
+  const seller = raw.sellerComponent?.storeName || raw.storeComponent?.storeName || null;
+  const deliveryDays = amount(freight.deliveryDayMax ?? freight.deliveryDayMin);
+  const characteristics = Array.isArray(raw.productPropComponent?.props)
+    ? raw.productPropComponent.props.map(p => ({name:p.attrName || null, values:[{name:p.attrValue || null}]})) : [];
+
+  const details = {
+    title: product.name, productId: String(product.id || id), images,
+    attributes: characteristics, variationProperties: props, variants, shippingFee: shipping, currency: currency || null,
+    delivery: { days: deliveryDays, carrier: freight.deliveryProviderName || null },
+    description: null,
+    seller: { name: seller, rating: raw.storeFeedbackComponent?.sellerPositiveRate ?? null,
+      country: raw.sellerComponent?.countryCompleteName || null },
+    descriptionUrl: imageUrl(raw.productDescComponent?.descriptionUrl), source: "aliexpress-importer"
   };
-  params.sign = sign(params, appSecret);
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8", Accept: "application/json" },
-    body: new URLSearchParams(params),
-    signal: AbortSignal.timeout(15000),
+  return {
+    productId: String(product.id || id), url: `https://www.aliexpress.com/item/${id}.html`,
+    name: seller || null, image: images[0] || null, ...summary, currency: currency || null,
+    shippingFee: shipping, deliveryDays, skuCount: variants.length,
+    markets: [{ country: "Destination du navigateur", ...summary, currency: currency || null, shippingFee: shipping, deliveryDays }],
+    failedMarkets: 0, productDetails: details, rawData: raw
+  };
+}
+
+function runImporter(id) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.env.ALI_PYTHON || "python3", [bridge], {
+      stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32"
+    });
+    let output = "", finished = false;
+    const stop = () => {
+      try {
+        if (process.platform !== "win32" && child.pid) process.kill(-child.pid, "SIGKILL");
+        else child.kill();
+      } catch {}
+    };
+    const finish = (error, value) => {
+      if (finished) return;
+      finished = true; clearTimeout(timer);
+      if (error) reject(error); else resolve(value);
+    };
+    const timer = setTimeout(() => {
+      stop(); finish(new Error("AliExpress met trop de temps à répondre. Réessaie plus tard."));
+    }, 65000);
+    child.on("error", () => finish(new Error("Le lecteur AliExpress n’est pas installé sur le serveur.")));
+    child.stdout.on("data", chunk => {
+      output += chunk.toString();
+      if (output.length > 8_000_000) {
+        stop(); finish(new Error("La fiche AliExpress dépasse la taille maximale."));
+      }
+    });
+    child.stderr.resume();
+    child.stdin.on("error", () => {});
+    child.on("close", code => {
+      if (finished) return;
+      if (code !== 0) return finish(new Error("Lecture AliExpress impossible. La page peut être indisponible ou demander une vérification."));
+      try { finish(null, JSON.parse(output)); }
+      catch { finish(new Error("Réponse du lecteur AliExpress invalide.")); }
+    });
+    child.stdin.end(id);
   });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(`AliExpress API HTTP ${response.status}`);
-  if (body.error_response) throw new Error(`AliExpress API: ${body.error_response.sub_msg || body.error_response.msg || "requête refusée"}`);
-  const result = body.aliexpress_ds_product_get_response?.result || body.result;
-  const base = result?.ae_item_base_info_dto;
-  if (!base) throw new Error(`AliExpress n’a pas renvoyé la fiche pour ${country}.`);
-  const skuRows = result.ae_item_sku_info_dtos?.ae_item_sku_info_d_t_o;
-  const skus = Array.isArray(skuRows) ? skuRows : skuRows ? [skuRows] : [];
-  const priceSummary = summarizeSkuPrices(skus, base.currency_code || TARGET_CURRENCY);
-  const store = result.ae_store_info || {};
-  const imageString = result.ae_multimedia_info_dto?.image_urls || "";
-  const image = imageString.split(";").find(Boolean) || "";
-  const media = result.ae_multimedia_info_dto || {};
-  const packageInfo = result.package_info_dto || {};
-  const logistics = result.logistics_info_dto || {};
-  const properties = asList(result.ae_item_properties?.ae_item_property).map(property => ({
-    name: property.attr_name || null,
-    value: property.attr_value || null,
-    unit: property.attr_value_unit || null,
-    range: property.attr_value_start != null || property.attr_value_end != null ? { min: property.attr_value_start ?? null, max: property.attr_value_end ?? null } : null,
-  }));
-  const skuDetails = skus.map(sku => ({
-    sku: sku.sku_code || null,
-    price: sku.offer_sale_price ?? sku.sku_price ?? null,
-    originalPrice: sku.sku_price ?? null,
-    bulkPrice: sku.offer_bulk_sale_price ?? null,
-    currency: sku.currency_code || base.currency_code || TARGET_CURRENCY,
-    available: sku.sku_stock ?? null,
-    stock: sku.sku_available_stock ?? sku.ipm_sku_stock ?? null,
-    minimumBulkOrder: sku.sku_bulk_order ?? null,
-    options: asList(sku.ae_sku_property_dtos?.ae_sku_property_d_t_o).map(option => ({
-      name: option.sku_property_name || null,
-      value: option.sku_property_value || option.property_value_definition_name || null,
-    })),
-  }));
-  const productDetails = {
-    title: base.subject || null,
-    productId: String(base.product_id || productId),
-    categoryId: base.category_id ?? null,
-    status: base.product_status_type || null,
-    removalReason: base.ws_display || null,
-    removedAt: base.ws_offline_date ?? null,
-    createdAt: base.gmt_create ?? null,
-    modifiedAt: base.gmt_modified ?? null,
-    description: plainText(base.detail || base.mobile_detail),
-    reviewCount: base.evaluation_count ?? null,
-    averageProductRating: base.avg_evaluation_rating ?? null,
-    sellerAccountId: base.owner_member_seq_long ?? null,
-    variants: skuDetails,
-    attributes: properties,
-    images: imageString.split(";").map(url => url.trim()).filter(Boolean).map(url => url.startsWith("http://") ? url.replace("http://", "https://") : url),
-    videos: asList(media.ae_video_dtos?.ae_video_d_t_o).map(video => ({ type: video.media_type || null, status: video.media_status || null, poster: video.poster_url || null })),
-    package: {
-      length: packageInfo.package_length ?? null,
-      width: packageInfo.package_width ?? null,
-      height: packageInfo.package_height ?? null,
-      grossWeight: packageInfo.gross_weight ?? null,
-      baseUnit: packageInfo.base_unit ?? null,
-      productUnit: packageInfo.product_unit ?? null,
-      packageType: packageInfo.package_type ?? null,
-    },
-    delivery: { country: logistics.ship_to_country || country, days: logistics.delivery_time ?? null },
-    seller: {
-      name: store.store_name || null,
-      id: store.store_id ?? null,
-      itemAsDescribedRating: store.item_as_described_rating ?? null,
-      communicationRating: store.communication_rating ?? null,
-      shippingSpeedRating: store.shipping_speed_rating ?? null,
-    },
-  };
-  return {
-    country,
-    ...priceSummary,
-    deliveryDays: Number(result.logistics_info_dto?.delivery_time) || null,
-    skuCount: skus.length,
-    productId: String(base.product_id || productId),
-    name: String(store.store_name || `Vendeur AliExpress ${store.store_id || ""}`).trim(),
-    sellerId: store.store_id ? String(store.store_id) : null,
-    image: image.startsWith("http://") ? image.replace("http://", "https://") : image,
-    rating: store.item_as_described_rating ? Number(store.item_as_described_rating) : null,
-    productDetails,
-  };
 }
 
-export async function lookupAliExpressProduct(productUrl, userCredentials = null) {
-  const productId = extractAliExpressProductId(productUrl);
-  const credentials = userCredentials ? { appKey:userCredentials.appKey, appSecret:userCredentials.appSecret, accessToken:userCredentials.accessToken } : null;
-  const configured = credentials?.appKey && credentials?.appSecret && credentials?.accessToken;
-  if (!configured) throw new Error("Configure tes identifiants AliExpress dans Connexion API pour consulter un produit.");
-  const settled = await Promise.allSettled(REFERENCE_COUNTRIES.map(country => lookupCountry(productId, country, credentials)));
-  const markets = settled.filter(item => item.status === "fulfilled").map(item => item.value);
-  if (!markets.length) {
-    const failure = settled.find(item => item.status === "rejected");
-    throw new Error(failure?.reason?.message || "AliExpress n’a renvoyé aucun marché de référence.");
-  }
-  const primary = markets.find(market => market.country === "FR") || markets[0];
-  return {
-    ...primary,
-    url: `https://www.aliexpress.com/item/${primary.productId || productId}.html`,
-    markets,
-    failedMarkets: settled.filter(item => item.status === "rejected").length,
-  };
+export async function lookupAliExpressProduct(productUrl) {
+  const id = extractAliExpressProductId(productUrl);
+  if (running) throw new Error("Une lecture AliExpress est déjà en cours. Réessaie dans un instant.");
+  running = true;
+  try { return normalizeImportedProduct(await runImporter(id), id); }
+  finally { running = false; }
 }

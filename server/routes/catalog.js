@@ -2,7 +2,6 @@ import { Router } from "express";
 import Busboy from "busboy";
 import { pool } from "../db/index.js";
 import { lookupAliExpressProduct } from "../aliexpress/product.js";
-import { decryptSecret } from "../secrets.js";
 import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingDetails, getEtsyShopFinances, getEtsyListingOptions, getEtsyVariationProperties, getEtsyShopSettings, updateEtsyShopSettings, saveEtsyShopSection, deleteEtsyShopSection, saveEtsyReadinessProfile, deleteEtsyReadinessProfile, saveEtsyShippingProfile, deleteEtsyShippingProfile, createEtsyShippingDestination, deleteEtsyShippingDestination, createEtsyDraftListing, updateEtsyListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
 import { requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
@@ -534,10 +533,8 @@ router.post("/shops/:shopId/suppliers/lookup", requireApiActive, async (req, res
   try {
     const shop = await pool.query("SELECT id FROM shops WHERE id=$1", [req.params.shopId]);
     if (!shop.rowCount) return res.status(404).json({ error: "Shop not found" });
-    const saved = await pool.query("SELECT credentials_encrypted FROM user_integrations WHERE user_account_id=$1 AND provider='aliexpress'",[req.user.id]);
-    const credentials = saved.rowCount ? JSON.parse(decryptSecret(saved.rows[0].credentials_encrypted)) : null;
-    const result = await lookupAliExpressProduct(productUrl, credentials);
-    await logUserAction(req.user.id, `Conseiller produit AliExpress consulté${result.productId ? ` (ID ${result.productId})` : ""} avec les données disponibles de l’API.`, req.params.shopId);
+    const result = await lookupAliExpressProduct(productUrl);
+    await logUserAction(req.user.id, `Conseiller produit AliExpress consulté${result.productId ? ` (ID ${result.productId})` : ""} avec le lecteur de pages AliExpress.`, req.params.shopId);
     res.json(result);
   } catch (error) {
     console.error("AliExpress product lookup failed:", error.message);
