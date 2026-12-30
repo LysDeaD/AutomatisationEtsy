@@ -6,6 +6,7 @@ import { logUserAction } from "../audit.js";
 import catalogRouter from "./catalog.js";
 import etsyRouter from "./etsy.js";
 import { encryptSecret } from "../secrets.js";
+import aliExpressOAuthRouter from "../aliexpress/oauth-routes.js";
 import { buildDiscordEmbed, getDiscordAlertConfig, normalizeDiscordAlertSettings, parseDiscordWebhookUrl, saveDiscordAlertConfig } from "../discord.js";
 
 const router = Router();
@@ -29,6 +30,7 @@ router.post("/auth/register", registerAccount);
 router.post("/auth/login", login);
 router.post("/auth/logout", logout);
 router.use("/etsy", etsyRouter);
+router.use("/integrations/aliexpress", aliExpressOAuthRouter);
 router.use(requireAuth);
 
 router.get("/site-admin/overview", requireSiteAdmin, async (_req, res) => {
