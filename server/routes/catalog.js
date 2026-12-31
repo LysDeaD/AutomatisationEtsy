@@ -538,7 +538,7 @@ router.post("/shops/:shopId/suppliers/lookup", requireApiActive, async (req, res
     res.json(result);
   } catch (error) {
     console.error("AliExpress product lookup failed:", error.message);
-    res.status(502).json({ error: error.message || "Could not read the AliExpress product" });
+    res.status(502).json({ error: error.message || "Could not read the AliExpress product", code: error.code || "lookup_failed" });
   }
 });
 

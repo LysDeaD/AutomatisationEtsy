@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { summarizeSkuPrices } from "./prices.js";
-import { fetchProductMetadata } from "./page-metadata.js";
+import { AliExpressPageError, fetchProductMetadata } from "./page-metadata.js";
 
 const bridge = fileURLToPath(new URL("./importer_bridge.py", import.meta.url));
 let running = false;
@@ -100,7 +100,7 @@ function runImporter(id, host) {
     const timer = setTimeout(() => {
       stop(); finish(new Error("AliExpress met trop de temps à répondre. Réessaie plus tard."));
     }, 65000);
-    child.on("error", () => finish(new Error("Le lecteur AliExpress n’est pas installé sur le serveur.")));
+    child.on("error", () => finish(Object.assign(new Error("Le lecteur AliExpress n’est pas installé sur le serveur."), {code:"reader_missing"})));
     child.stdout.on("data", chunk => {
       output += chunk.toString();
       if (output.length > 8_000_000) {
@@ -111,9 +111,9 @@ function runImporter(id, host) {
     child.stdin.on("error", () => {});
     child.on("close", code => {
       if (finished) return;
-      if (code !== 0) return finish(new Error("Lecture AliExpress impossible. La page peut être indisponible ou demander une vérification."));
+      if (code !== 0) return finish(Object.assign(new Error("Lecture du navigateur impossible."), {code:"reader_exit"}));
       try { finish(null, JSON.parse(output)); }
-      catch { finish(new Error("Réponse du lecteur AliExpress invalide.")); }
+      catch { finish(Object.assign(new Error("Réponse du lecteur AliExpress invalide."), {code:"reader_output"})); }
     });
     child.stdin.end(JSON.stringify({id, host}));
   });
@@ -128,7 +128,15 @@ export async function lookupAliExpressProduct(productUrl) {
     try { return normalizeImportedProduct(await runImporter(id, host), id); }
     catch (browserError) {
       try { return await fetchProductMetadata(id, host); }
-      catch { throw new Error("AliExpress ne fournit pas de fiche lisible pour ce lien. La page peut demander une vérification ou le lecteur serveur peut être indisponible."); }
+      catch (pageError) {
+        const error = pageError instanceof AliExpressPageError ? pageError :
+          new AliExpressPageError("unknown", "La lecture AliExpress a échoué depuis le serveur.");
+        console.warn("AliExpress lookup unavailable", {
+          page: error.code,
+          browser: browserError?.code || "reader_failed"
+        });
+        throw error;
+      }
     }
   } finally { running = false; }
 }
