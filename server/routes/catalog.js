@@ -2,6 +2,8 @@ import { Router } from "express";
 import Busboy from "busboy";
 import { pool } from "../db/index.js";
 import { registerAliOrderRoutes } from "../aliexpress/order-routes.js";
+import { getSupplierFreightQuote } from "../aliexpress/freight.js";
+import { extractAliExpressProductId } from "../aliexpress/product.js";
 import { lookupSupplierProduct } from "../aliexpress/supplier-lookup.js";
 import { getAliExpressCredentials } from "../aliexpress/oauth-routes.js";
 import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingDetails, getEtsyShopFinances, getEtsyListingOptions, getEtsyVariationProperties, getEtsyShopSettings, updateEtsyShopSettings, saveEtsyShopSection, deleteEtsyShopSection, saveEtsyReadinessProfile, deleteEtsyReadinessProfile, saveEtsyShippingProfile, deleteEtsyShippingProfile, createEtsyShippingDestination, deleteEtsyShippingDestination, createEtsyDraftListing, updateEtsyListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
@@ -535,13 +537,35 @@ router.post("/shops/:shopId/suppliers/lookup", requireApiActive, async (req, res
   try {
     const shop = await pool.query("SELECT id FROM shops WHERE id=$1", [req.params.shopId]);
     if (!shop.rowCount) return res.status(404).json({ error: "Shop not found" });
-    const result = await lookupSupplierProduct(productUrl, () => getAliExpressCredentials(req.user.id));
+    const origin = String(req.body?.origin ?? "CN").trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(origin)) return res.status(400).json({error:"Indique le pays de départ avec deux lettres."});
+    const credentials = await getAliExpressCredentials(req.user.id);
+    const result = await lookupSupplierProduct(productUrl, async () => credentials);
+    try {
+      result.shippingQuote = await getSupplierFreightQuote({productId:result.productId,country:result.country,origin,price:result.price,currency:result.currency},credentials);
+      result.shippingFee = result.shippingQuote.selected?.currency?.toUpperCase() === "EUR" ? Number(result.shippingQuote.selected.amount) : null;
+    } catch (error) {
+      result.shippingQuote = {country:result.country,origin,quantity:1,offers:[],selected:null,error:error.message || "Port indisponible."};
+      result.shippingFee = null;
+    }
     await logUserAction(req.user.id, `Conseiller produit AliExpress consulté${result.productId ? ` (ID ${result.productId})` : ""} avec la source API officielle.`, req.params.shopId);
     res.json(result);
   } catch (error) {
     console.error("AliExpress product lookup failed:", error.message);
     res.status(502).json({ error: error.message || "Could not read the AliExpress product", code: error.code || "lookup_failed" });
   }
+});
+
+router.post("/shops/:shopId/suppliers/freight", requireApiActive, async (req,res) => {
+  try {
+    const productId = extractAliExpressProductId(String(req.body?.url || ""));
+    const country = String(req.body?.country || "").toUpperCase();
+    const origin = String(req.body?.origin || "").toUpperCase();
+    if (!/^[A-Z]{2}$/.test(country) || !/^[A-Z]{2}$/.test(origin)) return res.status(400).json({error:"Pays de départ ou de destination invalide."});
+    const credentials = await getAliExpressCredentials(req.user.id);
+    const quote = await getSupplierFreightQuote({productId,country,origin,price:req.body?.price,currency:req.body?.currency},credentials);
+    res.json(quote);
+  } catch (error) { res.status(502).json({error:error.message || "Calcul du port impossible."}); }
 });
 
 router.post("/shops/:shopId/supplier-price-alerts/refresh",async(req,res)=>{

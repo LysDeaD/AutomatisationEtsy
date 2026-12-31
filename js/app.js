@@ -812,17 +812,23 @@ if(a==='exportAliJson'||a==='exportAliCsv'||a==='copyAliTable'){
 if(a==='lookupAli'){
   const url=$('fields').querySelector('[name="url"]').value.trim(),status=$('aliLookupStatus');
   if(!url){status.textContent='Colle d’abord le lien AliExpress.';return}
-  const button=b;button.disabled=true;status.textContent='Lecture du produit…';
+  const currentEdit=edit,origin=$('fields').querySelector('[name="aliOrigin"]').value.trim().toUpperCase(),revision=++aliFreightRevision;
+  if(!/^[A-Z]{2}$/.test(origin)){status.textContent='Indique un pays de départ avec deux lettres.';return}
+  const button=b;button.disabled=true;status.textContent='Lecture du produit et calcul du port…';
   try{
-    const response=await fetch(`/api/shops/${activeShopId}/suppliers/lookup`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})});
+    const response=await fetch(`/api/shops/${activeShopId}/suppliers/lookup`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,origin})});
     const result=await response.json();if(!response.ok)throw new Error((result.error||'Lecture AliExpress impossible')+(result.code?' ['+result.code+']':''));
 
+    if(currentEdit!==edit||revision!==aliFreightRevision||!$('dlg').open)return;
+    if($('fields').querySelector('[name="url"]').value.trim()!==url)return;
+    edit.selectedAliVariant=null;
     edit.marketData=(result.markets||[]).map((m,i)=>({...m,...(i===0?{productDetails:result.productDetails}:{})}));edit.importedProduct=result;
     $('fields').querySelector('[name="nom"]').value=result.name||'';
     $('fields').querySelector('[name="prix"]').value=result.price!==null&&result.currency==='EUR'?Number(result.price).toFixed(2):'';
     $('fields').querySelector('[name="jours"]').value=result.deliveryDays||'';
     $('fields').querySelector('[name="img"]').value=result.image||'';
-    $('fields').querySelector('[name="port"]').value=result.shippingFee!==null&&result.currency==='EUR'?Number(result.shippingFee).toFixed(2):'';
+    applyAliFreightQuote(result.shippingQuote);
+    if($("fields").querySelector('[name="aliOrigin"]').value.trim().toUpperCase()!==origin)refreshAliFreightQuote();
     const markets=(result.markets||[]).map(m=>`<tr><td>${esc(m.country)}</td><td>${m.price===null?'—':`${Number(m.price).toFixed(2)} ${esc(m.currency)}`}</td><td>${m.discountPercent>0?`−${m.discountPercent} %`:'—'}</td><td>${m.deliveryDays?`${m.deliveryDays} j`:'—'}</td></tr>`).join('');
     status.innerHTML=`Données reçues de l’API officielle AliExpress. Prix indicatif${result.skuCount?` · ${result.skuCount} variante(s)`:''}<div class="table-wrap"><table><thead><tr><th>Destination</th><th>Prix dès</th><th>Réduction</th><th>Délai</th></tr></thead><tbody>${markets}</tbody></table></div>${result.failedMarkets?`<span class="note">${result.failedMarkets} pays sans résultat.</span>`:''} Vérifie la variante, la devise et les frais de port avant d’enregistrer. ${result.currency!=='EUR'?'Les champs en euros ne sont pas remplis automatiquement.':''} <p><button type="button" class="btn small" data-a="exportAliJson">Exporter JSON</button> <button type="button" class="btn small" data-a="exportAliCsv">Exporter CSV pour Excel</button> <button type="button" class="btn small" data-a="copyAliTable">Copier le tableau</button></p>`;
     const heading=document.createElement('p');heading.textContent=result.productDetails?.title||'Article AliExpress';status.prepend(heading);
@@ -831,7 +837,7 @@ if(a==='lookupAli'){
       const label=document.createElement('label'),select=document.createElement('select');label.textContent='Variante à utiliser ';select.className='input-mini';
       select.add(new Option('Prix indicatif le plus bas',''));
       result.productDetails.variants.forEach((v,i)=>select.add(new Option((v.options?.map(o=>o.value||o.value_id).join(' / ')||v.id)+' · '+(v.price??'—')+' '+(result.currency||'')+' · stock '+(v.stock??'—'),String(i))));
-      select.addEventListener('change',()=>{const v=select.value===''?null:result.productDetails.variants[Number(select.value)];const price=v?v.price:result.price;const port=$('fields').querySelector('[name="port"]');$('fields').querySelector('[name="prix"]').value=price!==null&&result.currency==='EUR'?Number(price).toFixed(2):'';port.value='';edit.marketData=edit.marketData.map(m=>({...m,selectedSkuId:v?.id||null}));});label.append(select);status.append(label);
+      select.addEventListener('change',()=>{const v=select.value===''?null:result.productDetails.variants[Number(select.value)];const price=v?v.price:result.price;edit.selectedAliVariant=v;$('fields').querySelector('[name="prix"]').value=price!==null&&(v?.currency||result.currency)==='EUR'?Number(price).toFixed(2):'';edit.marketData=edit.marketData.map(m=>({...m,selectedSkuId:v?.id||null}));refreshAliFreightQuote();});label.append(select);status.append(label);
     }
   }catch(error){status.textContent=error.message+' Tu peux compléter les champs du fournisseur manuellement.'}
   finally{button.disabled=false}

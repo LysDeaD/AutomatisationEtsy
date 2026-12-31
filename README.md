@@ -75,6 +75,8 @@ L’import par lien utilise exclusivement l’API officielle Dropshipping. Confi
 
 Dans **Fournisseurs**, colle le lien produit et récupère les informations. Les prix de référence sont demandés pour FR, DE, US, BR et KR. Ils peuvent varier selon la variante et la destination. Si AliExpress refuse une requête, le site affiche une erreur et ne passe pas par un lecteur de pages. Les anciennes lignes marquées comme simulées restent exclues des calculs et de la sélection.
 
+Le formulaire calcule aussi le port pour une unité vers le pays de référence retenu, généralement la France. Le départ est réglé sur CN par défaut et peut être modifié dans le formulaire. Le tarif en EUR le moins cher est sélectionné automatiquement. Si AliExpress ne fournit aucun tarif en EUR, le champ reste à renseigner. Le prix peut varier selon la variante, la quantité et l’adresse finale.
+
 ## Commandes AliExpress
 
 Applique une fois `server/db/migrations/027_aliexpress_orders.sql` dans Neon après les migrations précédentes. Dans **Commandes → Gérer AliExpress**, choisis la ligne Etsy et le fournisseur associé. Renseigne l’adresse de livraison et les pays de départ et de destination, charge les variantes et consulte les frais. Confirme la création pour envoyer la commande à AliExpress. Vérifie le prix final et termine le paiement sur AliExpress si nécessaire. L’application ne déclenche aucun paiement.

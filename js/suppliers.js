@@ -15,7 +15,9 @@ function supplierState(p){
 
 function supplierMarkets(f){
   if(!f.marketData?.length)return'';
-  return `<details class="sp-markets"><summary>Prix et livraison importés</summary><ul>${f.marketData.map(m=>`<li><span>${esc(m.country)}</span><span>${m.price==null?'—':`${Number(m.price).toFixed(2)} ${esc(m.currency||'€')}`}${m.deliveryDays?`, ${esc(m.deliveryDays)} j`:''}</span></li>`).join('')}</ul></details>`;
+  const quote=f.marketData.find(m=>m.shippingQuote)?.shippingQuote;
+  const shipping=quote?.selected?'<p>Port pour 1 unité · '+esc(quote.origin)+' → '+esc(quote.country)+' · '+esc(quote.selected.service)+' · '+esc(quote.selected.amount)+' '+esc(quote.selected.currency)+'</p>':'';
+  return `<details class="sp-markets"><summary>Prix et livraison importés</summary>${shipping}<ul>${f.marketData.map(m=>`<li><span>${esc(m.country)}</span><span>${m.price==null?'—':`${Number(m.price).toFixed(2)} ${esc(m.currency||'€')}`}${m.deliveryDays?`, ${esc(m.deliveryDays)} j`:''}</span></li>`).join('')}</ul></details>`;
 }
 
 function supplierImportedDetails(f){
@@ -60,7 +62,8 @@ function supplierFields(o){
   return `<h3 class="sp-dialog-title">${o.nom?'Modifier le fournisseur':'Ajouter un fournisseur'}</h3>
     <label>Pour quel produit ?<select class="input-mini" name="produit">${names().map(n=>`<option ${n===product?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
     ${field('Lien AliExpress','url',o.url,'type="url" placeholder="https://…"')}
-    <p><button class="btn small" type="button" data-a="lookupAli" ${paused?'disabled':''}>${paused?'API en pause':'Remplir à partir du lien'}</button></p><div id="aliLookupStatus" class="note" role="status"></div>
+    <label>Pays de départ (code ISO, à vérifier)<input class="input-mini" name="aliOrigin" maxlength="2" pattern="[A-Za-z]{2}" value="${esc(o.marketData?.find(m=>m.shippingQuote)?.shippingQuote.origin||'CN')}"></label>
+    <p><button class="btn small" type="button" data-a="lookupAli" ${paused?'disabled':''}>${paused?'API en pause':'Remplir à partir du lien'}</button></p><div id="aliLookupStatus" class="note" role="status"></div><div id="aliFreightOptions" class="note" role="status"></div>
     ${field('Nom du fournisseur','nom',o.nom,'required')}
     <div class="sp-pair">${field('Prix de l’article (€)','prix',o.prix,'type="number" min="0" step="0.01" required')}${field('Frais de port (€)','port',o.port??'','type="number" min="0" step="0.01" required')}</div>
     ${field('Délai de livraison en jours (facultatif)','jours',o.jours,'type="number" min="0" max="365" step="1"')}
@@ -75,3 +78,68 @@ document.addEventListener('click',event=>{
   const filter=event.target.closest('[data-sf]');
   if(filter){supplierFilter=filter.dataset.sf;draw()}
 },true);
+
+let aliFreightRevision=0;
+function applyAliFreightQuote(quote){
+  const box=$('aliFreightOptions'),port=$('fields')?.querySelector('[name="port"]');
+  if(!box||!port)return;
+  box.replaceChildren();port.value='';
+  if(!quote){box.textContent='Port indisponible.';return}
+  const saveQuote=selected=>{
+    quote.selected=selected;
+    port.value=selected?.currency?.toUpperCase()==='EUR'?Number(selected.amount).toFixed(2):'';
+    if(edit?.marketData?.length)edit.marketData=edit.marketData.map((m,i)=>i===0?{...m,shippingQuote:quote}:m);
+  };
+  if(!quote.offers?.length){
+    saveQuote(null);box.textContent=quote.error||'Aucun tarif de livraison renvoyé pour ces pays.';return;
+  }
+  const euro=quote.offers.filter(o=>o.currency?.toUpperCase()==='EUR');
+  const label=document.createElement('label');
+  label.textContent='Livraison · '+quote.origin+' → '+quote.country+' · 1 unité';
+  if(!euro.length){
+    saveQuote(null);
+    const offer=quote.offers[0];
+    box.textContent=label.textContent+' : '+offer.amount+' '+offer.currency+'. Montant en euros à renseigner manuellement.';
+    return;
+  }
+  const select=document.createElement('select');select.className='input-mini';
+  euro.forEach((offer,i)=>select.add(new Option(offer.service+' · '+Number(offer.amount).toFixed(2)+' EUR'+(offer.estimatedDelivery?' · '+offer.estimatedDelivery:''),String(i))));
+  const initial=euro.findIndex(o=>o.service===quote.selected?.service&&String(o.amount)===String(quote.selected?.amount));
+  select.value=String(initial<0?0:initial);
+  saveQuote(euro[Number(select.value)]);
+  select.addEventListener('change',()=>saveQuote(euro[Number(select.value)]));
+  label.append(select);box.append(label);
+}
+async function refreshAliFreightQuote(){
+  const current=edit,product=current?.importedProduct,box=$('aliFreightOptions');
+  if(!product||!box||!activeShopId)return;
+  const fields=$('fields'),origin=fields.querySelector('[name="aliOrigin"]')?.value.trim().toUpperCase();
+  const url=fields.querySelector('[name="url"]')?.value.trim();
+  const revision=++aliFreightRevision,variant=current.selectedAliVariant;
+  fields.querySelector('[name="port"]').value='';
+  if(current.marketData?.length)current.marketData=current.marketData.map((m,i)=>i===0?{...m,shippingQuote:null}:m);
+  if(!/^[A-Z]{2}$/.test(origin)){box.textContent='Indique un pays de départ avec deux lettres.';return}
+  box.textContent='Calcul du port auprès d’AliExpress…';
+  try{
+    const response=await fetch('/api/shops/'+activeShopId+'/suppliers/freight',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({url,country:product.country,origin,
+        price:variant?.price??product.price,currency:variant?.currency||product.currency})});
+    const quote=await response.json();
+    if(current!==edit||revision!==aliFreightRevision||!$('dlg')?.open)return;
+    if(!response.ok)throw Error(quote.error||'Calcul du port impossible.');
+    applyAliFreightQuote(quote);
+  }catch(error){
+    if(current===edit&&revision===aliFreightRevision&&$('aliFreightOptions'))$('aliFreightOptions').textContent=error.message+' Renseigne le port manuellement si nécessaire.';
+  }
+}
+document.addEventListener('change',event=>{
+  if(event.target.name==='aliOrigin'&&$('aliFreightOptions')&&edit?.importedProduct)refreshAliFreightQuote();
+});
+
+document.addEventListener('input',event=>{
+  if(event.target.name!=='url'||!$('aliFreightOptions')||!edit?.importedProduct)return;
+  ++aliFreightRevision;
+  edit.importedProduct=null;edit.selectedAliVariant=null;edit.marketData=[];
+  $('aliFreightOptions').replaceChildren();
+  $('fields').querySelector('[name="port"]').value='';
+});
