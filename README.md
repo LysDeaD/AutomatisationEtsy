@@ -75,7 +75,7 @@ Le bouton **Remplir à partir du lien** utilise [aliexpress-importer](https://gi
 
 Le lecteur fournit les données disponibles dans la page : titre, images, caractéristiques, variantes, prix, stock, vendeur et livraison lorsque ces champs sont présents. Les prix et frais correspondent à la destination et à la devise choisies par le navigateur distant. Il ne consulte pas cinq pays séparément. Vérifie la variante et les frais avant d’enregistrer. Si la devise n’est pas EUR, renseigne les montants en euros manuellement. Les exports JSON (avec données brutes) et CSV pour Excel sont disponibles après lecture dans le formulaire fournisseur. Les données structurées sont conservées avec le fournisseur dans Neon. Le conseiller Etsy utilise la même lecture.
 
-AliExpress peut modifier ses pages, limiter l’accès ou demander une vérification. Dans ce cas, l’import affiche une erreur et ne crée pas de données fictives. Le lecteur ne passe aucune commande. Les anciens identifiants API enregistrés dans Neon ne sont plus utilisés ; ils ne sont pas supprimés automatiquement.
+Pour les pages récentes, le lecteur essaie aussi les informations visibles dans le navigateur. Si la page interactive reste inaccessible, il tente les métadonnées publiques, souvent limitées au titre et à l’image. Une lecture partielle est signalée dans le formulaire et les champs inconnus restent vides. AliExpress peut modifier ses pages, limiter l’accès ou demander une vérification. Dans ce cas, l’import affiche une erreur et ne crée pas de données fictives. Le lecteur ne passe aucune commande. Les anciens identifiants API enregistrés dans Neon ne sont plus utilisés ; ils ne sont pas supprimés automatiquement.
 
 ### Déploiement Render
 

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { summarizeSkuPrices } from "./prices.js";
+import { fetchProductMetadata } from "./page-metadata.js";
 
 const bridge = fileURLToPath(new URL("./importer_bridge.py", import.meta.url));
 let running = false;
@@ -45,9 +46,11 @@ export function normalizeImportedProduct(payload, id) {
       return { name: prop?.name || null, value: value?.name || null, ...pair };
     }),
   }));
-  const summary = summarizeSkuPrices(variants.map(v => ({
+  const priceRows = variants.map(v => ({
     offer_sale_price: v.price, sku_price: v.originalPrice, currency_code: currency
-  })), currency || "UNKNOWN");
+  }));
+  if (!priceRows.length && amount(product.displayPrice) !== null) priceRows.push({sku_price:amount(product.displayPrice), currency_code:currency});
+  const summary = summarizeSkuPrices(priceRows, currency || "UNKNOWN");
   const images = (Array.isArray(product.images) ? product.images : []).map(imageUrl).filter(Boolean);
   const raw = payload.raw || {};
   const freight = raw.webGeneralFreightCalculateComponent?.originalLayoutResultList?.[0]?.bizData || {};
@@ -65,18 +68,19 @@ export function normalizeImportedProduct(payload, id) {
     description: null,
     seller: { name: seller, rating: raw.storeFeedbackComponent?.sellerPositiveRate ?? null,
       country: raw.sellerComponent?.countryCompleteName || null },
-    descriptionUrl: imageUrl(raw.productDescComponent?.descriptionUrl), source: "aliexpress-importer"
+    descriptionUrl: imageUrl(raw.productDescComponent?.descriptionUrl), source: payload.source || "aliexpress-importer"
   };
   return {
     productId: String(product.id || id), url: `https://www.aliexpress.com/item/${id}.html`,
     name: seller || null, image: images[0] || null, ...summary, currency: currency || null,
     shippingFee: shipping, deliveryDays, skuCount: variants.length,
     markets: [{ country: "Destination du navigateur", ...summary, currency: currency || null, shippingFee: shipping, deliveryDays }],
-    failedMarkets: 0, productDetails: details, rawData: raw
+    failedMarkets: 0, productDetails: details, rawData: raw,
+    warning: payload.source === "browser-page" ? "Lecture de la page actuelle. Les variantes et frais non affichés restent à compléter." : null
   };
 }
 
-function runImporter(id) {
+function runImporter(id, host) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.env.ALI_PYTHON || "python3", [bridge], {
       stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32"
@@ -111,7 +115,7 @@ function runImporter(id) {
       try { finish(null, JSON.parse(output)); }
       catch { finish(new Error("Réponse du lecteur AliExpress invalide.")); }
     });
-    child.stdin.end(id);
+    child.stdin.end(JSON.stringify({id, host}));
   });
 }
 
@@ -119,6 +123,12 @@ export async function lookupAliExpressProduct(productUrl) {
   const id = extractAliExpressProductId(productUrl);
   if (running) throw new Error("Une lecture AliExpress est déjà en cours. Réessaie dans un instant.");
   running = true;
-  try { return normalizeImportedProduct(await runImporter(id), id); }
-  finally { running = false; }
+  const host = new URL(productUrl).hostname;
+  try {
+    try { return normalizeImportedProduct(await runImporter(id, host), id); }
+    catch (browserError) {
+      try { return await fetchProductMetadata(id, host); }
+      catch { throw new Error("AliExpress ne fournit pas de fiche lisible pour ce lien. La page peut demander une vérification ou le lecteur serveur peut être indisponible."); }
+    }
+  } finally { running = false; }
 }

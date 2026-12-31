@@ -1,18 +1,61 @@
 import contextlib
 import json
 import os
+import re
 import sys
+from urllib.parse import urlparse
 
-# The upstream importer is installed separately at the pinned revision in Docker.
 import aliexpress_importer as upstream
 from selenium import webdriver
+from selenium.webdriver.support.ui import WebDriverWait
+
+
+def modern_product(driver, product_id):
+    # Read the rendered, visible product page. Do not interact with challenges.
+    def read_page(browser):
+        return browser.execute_script("""
+          const visible = el => el && el.getClientRects().length ? (el.innerText || '').trim() : '';
+          const title = visible(document.querySelector('[data-pl="product-title"]'));
+          if (!title) return null;
+          const price = visible(document.querySelector('[data-pl="product-price"], [class*="price--currentPriceText"]'));
+          const seller = visible(document.querySelector('[data-pl="store-name"]'));
+          const image = document.querySelector('meta[property="og:image"]')?.content || null;
+          return {title, price, seller, image};
+        """)
+    try:
+        page = WebDriverWait(driver, 10).until(read_page)
+    except Exception:
+        return None
+    price, currency = None, None
+    match = re.search(r'(€|US\s*\$|£)\s*([\d.,\s]+)|([\d.,\s]+)\s*(€|£)', page["price"] or "")
+    if match:
+        symbol = match.group(1) or match.group(4)
+        number = (match.group(2) or match.group(3)).replace(" ", "").replace("\u00a0", "")
+        if "," in number and "." in number:
+            number = number.replace(".", "").replace(",", ".") if number.rfind(",") > number.rfind(".") else number.replace(",", "")
+        else:
+            number = number.replace(",", ".")
+        try:
+            price = float(number)
+            currency = {"€":"EUR", "£":"GBP"}.get(symbol, "USD")
+        except ValueError:
+            pass
+    return {
+        "product": {"id":product_id, "name":page["title"], "currency":currency,
+                    "images":[page["image"]] if page["image"] else [], "props":[], "skus":[],
+                    "shipping_fee":None, "displayPrice":price},
+        "raw": {"sellerComponent":{"storeName":page["seller"]}},
+        "source":"browser-page"
+    }
 
 
 def main():
-    product_id = sys.stdin.read(100).strip()
-    if not product_id.isdigit() or not 8 <= len(product_id) <= 24:
-        raise ValueError("Identifiant produit invalide.")
-    url = f"https://www.aliexpress.com/item/{product_id}.html"
+    request = json.loads(sys.stdin.read(1000))
+    product_id, host = str(request["id"]), str(request["host"])
+    allowed = r"(?:[a-z0-9-]+\.)*aliexpress\.(?:com|us|ru|es|fr|it|de|nl|pl|pt|tr|kr|jp|br|mx|au|ca|co\.uk)"
+    if not re.fullmatch(r"\d{8,24}", product_id) or not re.fullmatch(allowed, host, re.I):
+        raise ValueError("Invalid product link")
+    url = f"https://{host}/item/{product_id}.html"
     chrome = webdriver.Chrome
 
     def configured_chrome(*args, **kwargs):
@@ -30,23 +73,28 @@ def main():
     webdriver.Chrome = configured_chrome
     importer = None
     try:
-        # Keep stdout exclusively for the JSON response.
         with contextlib.redirect_stdout(sys.stderr):
             importer = upstream.Importer()
-            raw = importer._import_product_raw(url)
-            importer._import_product_raw = lambda _: raw
-            product = importer.import_product(url)
-            result = product.asdict()
-        print(json.dumps({"product": result, "raw": raw}, ensure_ascii=False))
+            try:
+                raw = importer._import_product_raw(url)
+                if not isinstance(raw, dict) or not raw.get("productInfoComponent"):
+                    raise ValueError("Legacy page format unavailable")
+                importer._import_product_raw = lambda _: raw
+                result = {"product":importer.import_product(url).asdict(), "raw":raw}
+            except Exception:
+                # The upstream project expects the older runParams.data format.
+                result = modern_product(importer.driver, product_id)
+                if result is None:
+                    raise RuntimeError("Product page not rendered")
+        print(json.dumps(result, ensure_ascii=False))
     finally:
         if importer is not None:
             importer.driver.quit()
-            # Upstream also calls quit in its destructor.
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        print(f"Lecture AliExpress impossible : {type(error).__name__}", file=sys.stderr)
+        print(f"AliExpress reader: {type(error).__name__}", file=sys.stderr)
         sys.exit(1)
