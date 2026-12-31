@@ -4,6 +4,7 @@ import { pool } from "../db/index.js";
 import { encryptSecret, decryptSecret } from "../secrets.js";
 import { requireAuth, requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
+import { describeAliOAuthStartError } from "./oauth-diagnostics.js";
 import { getAliExpressAppConfig, userAliExpressTokens, sanitizeAliExpressRecord } from "./app-config.js";
 
 const router = Router();
@@ -113,7 +114,10 @@ router.post("/oauth/start", requireApiActive, async (req, res) => {
     url.searchParams.set("state", state);
     url.searchParams.set("force_auth", "true");
     res.json({ authorizationUrl: url.toString() });
-  } catch { res.status(503).json({ error: "Impossible de démarrer l’autorisation AliExpress." }); }
+  } catch (error) {
+    console.error("AliExpress OAuth start failed:", String(error?.code || "unknown"));
+    res.status(503).json(describeAliOAuthStartError(error));
+  }
 });
 
 router.delete("/", async (req, res) => {
