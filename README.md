@@ -41,7 +41,7 @@ Migration `016_site_administrator.sql` grants site administration to the oldest 
 
 ## Etsy connection and listing sync
 
-Each user brings their own Etsy app instead of sharing one app for the whole site. In **Connexions API**, every account pastes the keystring (API key) and shared secret of an Etsy app they created themselves in the Etsy Developer Portal; credentials are encrypted with `USER_SECRETS_ENCRYPTION_KEY` before storage and are never shown again after saving (same mechanism as the AliExpress credentials below). **Connecter Etsy** is unavailable until that account has saved its own key; attempting it without one redirects back to the app with a message pointing to Connexions API.
+Each user brings their own Etsy app instead of sharing one app for the whole site. In **Connexions API**, every account pastes the keystring (API key) and shared secret of an Etsy app they created themselves in the Etsy Developer Portal; credentials are encrypted with `USER_SECRETS_ENCRYPTION_KEY` before storage and are never shown again after saving (the AliExpress application is shared, as described below). **Connecter Etsy** is unavailable until that account has saved its own key; attempting it without one redirects back to the app with a message pointing to Connexions API.
 
 In that same Etsy app, register this exact callback URL (identical for every user, since the site, not the user, hosts the callback):
 
@@ -71,7 +71,7 @@ Apply `server/db/migrations/018_discord_alerts.sql` in Neon. Then open **Alertes
 
 ## Fournisseurs AliExpress
 
-L’import par lien utilise exclusivement l’API officielle Dropshipping. Dans **Connexion API**, enregistre l’App Key et l’App Secret AliExpress puis autorise le compte. L’application doit avoir accès aux méthodes de produit, livraison et commande. Le callback est `https://automatisation-etsy.onrender.com/api/integrations/aliexpress/callback` pour ce service Render. Les identifiants sont chiffrés dans Neon avec `USER_SECRETS_ENCRYPTION_KEY`.
+L’import par lien utilise exclusivement l’API officielle Dropshipping. Configure une seule application dans les variables Render `ALIEXPRESS_APP_KEY`, `ALIEXPRESS_APP_SECRET` et `ALIEXPRESS_REDIRECT_URI`. Pour ce service, le callback est `https://automatisation-etsy.onrender.com/api/integrations/aliexpress/callback` et doit être enregistré à l’identique dans AliExpress. Chaque utilisateur clique sur **Connexion API → Autoriser mon compte AliExpress**. Ses jetons sont chiffrés dans Neon avec `USER_SECRETS_ENCRYPTION_KEY`. Une ancienne autorisation reste utilisable si elle correspond à la même App Key. Sinon, reconnecte le compte. L’application doit avoir accès aux méthodes de produit, livraison et commande.
 
 Dans **Fournisseurs**, colle le lien produit et récupère les informations. Les prix de référence sont demandés pour FR, DE, US, BR et KR. Ils peuvent varier selon la variante et la destination. Si AliExpress refuse une requête, le site affiche une erreur et ne passe pas par un lecteur de pages. Les anciennes lignes marquées comme simulées restent exclues des calculs et de la sélection.
 
