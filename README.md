@@ -13,7 +13,7 @@ Generate `AUTH_SECRET` with Node.js using `node -e "console.log(require('crypto'
 
 ## Neon schema
 
-Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, `007_user_integrations.sql`, `008_supplier_market_data.sql`, `009_etsy_sales_by_listing.sql`, `010_etsy_views_audit.sql`, `011_order_workflow.sql`, `012_etsy_webhook_inventory.sql`, `013_etsy_listing_images.sql`, `014_user_api_pause.sql`, `015_audit_shop_reference.sql`, `016_site_administrator.sql`, `017_order_purchase_date.sql`, `018_discord_alerts.sql`, `019_order_progress_steps.sql`, `020_order_builtin_progress.sql`, `021_order_stage_colors.sql`, `022_order_progress_layout.sql`, `023_supplier_price_alerts.sql`, `024_etsy_order_insights.sql`, and `025_etsy_user_credentials.sql`.
+Run migrations in order: `server/db/migrations/001_initial_schema.sql`, `002_etsy_oauth.sql`, `003_etsy_listings.sql`, `004_supplier_simulation.sql`, `005_user_accounts.sql`, `006_shop_ownership.sql`, `007_user_integrations.sql`, `008_supplier_market_data.sql`, `009_etsy_sales_by_listing.sql`, `010_etsy_views_audit.sql`, `011_order_workflow.sql`, `012_etsy_webhook_inventory.sql`, `013_etsy_listing_images.sql`, `014_user_api_pause.sql`, `015_audit_shop_reference.sql`, `016_site_administrator.sql`, `017_order_purchase_date.sql`, `018_discord_alerts.sql`, `019_order_progress_steps.sql`, `020_order_builtin_progress.sql`, `021_order_stage_colors.sql`, `022_order_progress_layout.sql`, `023_supplier_price_alerts.sql`, `024_etsy_order_insights.sql`, `025_etsy_user_credentials.sql`, `026_aliexpress_oauth_states.sql`, and `027_aliexpress_orders.sql`.
 
 Migration `025_etsy_user_credentials.sql` allows the `user_integrations` table to store a per-account Etsy app key alongside the existing AliExpress and Discord entries. Run it before using the per-user Etsy connection described below.
 
@@ -51,7 +51,7 @@ Set `ETSY_REDIRECT_URI` in Render to that same URL. Generate `ETSY_TOKEN_ENCRYPT
 
 ## Connected screen
 
-After login, the dashboard loads shops, products, and imported orders from Neon. Adding a product creates an Etsy draft and saves it in Neon. From the product detail, upload a JPG, PNG, or GIF image and explicitly publish the draft to Etsy. Editing and deleting existing products still affect Neon only. Order import is read-only and does not place supplier orders.
+After login, the dashboard loads shops, products, and imported orders from Neon. Adding a product creates an Etsy draft and saves it in Neon. From the product detail, upload a JPG, PNG, or GIF image and explicitly publish the draft to Etsy. Editing and deleting existing products still affect Neon only. Order import is read-only. Supplier orders are managed separately through the official AliExpress API.
 
 ## Render environment
 
@@ -59,7 +59,7 @@ Set `DATABASE_URL` to the Neon pooled connection string, `ADMIN_PASSWORD` to a u
 
 ## Etsy orders
 
-Order synchronization uses the Etsy `transactions_r` permission. If the current Etsy connection lacks it, click **Autoriser les commandes Etsy** and accept the additional permission. Use **Synchroniser commandes** to import receipts and line items. The order page lets you record that you placed the supplier order manually, then submit the carrier and tracking code to Etsy. Etsy's `createReceiptShipment` endpoint requires `transactions_w` and Etsy approval for that endpoint; Etsy may return 403 even when the scope is granted. The API does not purchase AliExpress products or Etsy shipping labels. If the current connection lacks `transactions_w`, click **Autoriser l’expédition Etsy** and approve the renewed authorization.
+Order synchronization uses the Etsy `transactions_r` permission. If the current Etsy connection lacks it, click **Autoriser les commandes Etsy** and accept the additional permission. Use **Synchroniser commandes** to import receipts and line items. The order page manages AliExpress orders through the official API and lets you submit a carrier and tracking code to Etsy. Etsy's `createReceiptShipment` endpoint requires `transactions_w` and Etsy approval for that endpoint; Etsy may return 403 even when the scope is granted. The API does not purchase AliExpress products or Etsy shipping labels. If the current connection lacks `transactions_w`, click **Autoriser l’expédition Etsy** and approve the renewed authorization.
 
 ## Etsy delivery webhook
 
@@ -71,16 +71,18 @@ Apply `server/db/migrations/018_discord_alerts.sql` in Neon. Then open **Alertes
 
 ## Fournisseurs AliExpress
 
-Le bouton **Remplir à partir du lien** utilise [aliexpress-importer](https://github.com/degeneratehyperbola/aliexpress-importer), à la révision `fc75c6ae08c069de72d4024dc0f214f516d332e9`. Le serveur lance Chrome via Selenium à la demande. Aucune clé AliExpress n’est nécessaire pour la lecture publique. Si cette lecture échoue ou reste incomplète, le site essaie l’API officielle Dropshipping lorsqu’une connexion AliExpress a déjà été autorisée dans **Connexion API** pour le compte courant. L’accès à la méthode `aliexpress.ds.product.get` doit être accordé à l’application par AliExpress. Sans autorisation ou en cas de refus, les champs manquants restent à saisir manuellement. Le projet amont ne contient pas de fichier de licence dans son dépôt : vérifie les droits d’utilisation auprès de son auteur avant de déployer.
+L’import par lien utilise exclusivement l’API officielle Dropshipping. Dans **Connexion API**, enregistre l’App Key et l’App Secret AliExpress puis autorise le compte. L’application doit avoir accès aux méthodes de produit, livraison et commande. Le callback est `https://automatisation-etsy.onrender.com/api/integrations/aliexpress/callback` pour ce service Render. Les identifiants sont chiffrés dans Neon avec `USER_SECRETS_ENCRYPTION_KEY`.
 
-Le lecteur fournit les données disponibles dans la page : titre, images, caractéristiques, variantes, prix, stock, vendeur et livraison lorsque ces champs sont présents. Les prix et frais correspondent à la destination et à la devise choisies par le navigateur distant. Il ne consulte pas cinq pays séparément. Vérifie la variante et les frais avant d’enregistrer. Si la devise n’est pas EUR, renseigne les montants en euros manuellement. Les exports JSON (avec données brutes) et CSV pour Excel sont disponibles après lecture dans le formulaire fournisseur. Les données structurées sont conservées avec le fournisseur dans Neon. Le conseiller Etsy utilise la même lecture.
+Dans **Fournisseurs**, colle le lien produit et récupère les informations. Les prix de référence sont demandés pour FR, DE, US, BR et KR. Ils peuvent varier selon la variante et la destination. Si AliExpress refuse une requête, le site affiche une erreur et ne passe pas par un lecteur de pages. Les anciennes lignes marquées comme simulées restent exclues des calculs et de la sélection.
 
-Pour les pages récentes, le lecteur essaie aussi les informations visibles dans le navigateur. Si la page interactive reste inaccessible, il tente les métadonnées publiques, souvent limitées au titre et à l’image. Une lecture partielle est signalée dans le formulaire et les champs inconnus restent vides. AliExpress peut modifier ses pages, limiter l’accès ou demander une vérification. Dans ce cas, l’import affiche une erreur et ne crée pas de données fictives. Le lecteur ne passe aucune commande. Les anciens identifiants API enregistrés dans Neon ne sont plus utilisés ; ils ne sont pas supprimés automatiquement.
+## Commandes AliExpress
 
-### Déploiement Render
+Applique une fois `server/db/migrations/027_aliexpress_orders.sql` dans Neon après les migrations précédentes. Dans **Commandes → Gérer AliExpress**, choisis la ligne Etsy et le fournisseur associé. Renseigne l’adresse de livraison et les pays de départ et de destination, charge les variantes et consulte les frais. Confirme la création pour envoyer la commande à AliExpress. Vérifie le prix final et termine le paiement sur AliExpress si nécessaire. L’application ne déclenche aucun paiement.
 
-Le dépôt contient un Dockerfile avec Node, Python, Chromium, ChromeDriver et Selenium. Après le push, dans le service Render existant, ouvre **Settings → Build → Source → Edit**, conserve le dépôt et la branche, choisis **Docker** comme runtime et déploie. Le Dockerfile est à la racine. Conserve les variables de ton service, notamment DATABASE_URL et celles nécessaires à Etsy et aux comptes. Si tu utilises un Blueprint, synchronise sa configuration après avoir vérifié les paramètres. Voir la [documentation Render](https://render.com/docs/native-runtimes).
+Le bouton d’actualisation récupère les statuts et numéros de suivi disponibles dans l’API. Une commande existante peut être associée après vérification du produit et de la quantité. Si une requête expire, vérifie d’abord ton compte AliExpress avant d’associer un numéro ou de réinitialiser la tentative. L’envoi du suivi à Etsy reste une action séparée. Les adresses saisies pour la commande ne sont pas conservées par cette fonctionnalité.
 
-Le navigateur consomme de la mémoire. Une seule lecture simultanée est autorisée par instance. Sur une petite instance, Chromium peut manquer de mémoire. En local, il faut Python 3, Selenium 4.27.1, Chromium, ChromeDriver et le module amont accessible via PYTHONPATH. ALI_PYTHON permet de préciser le chemin de Python et CHROME_BINARY celui de Chromium.
+Références officielles [création de commande](https://developer.alibaba.com/doc2/apiDetail.htm?apiId=35446), [frais de livraison](https://developer.alibaba.com/docs/api.htm?apiId=39371) et [consultation de commande](https://developer.alibaba.com/docs/api.htm?apiId=60455). Les droits effectifs dépendent de l’application approuvée par AliExpress.
 
-Les tests automatisés couvrent la validation des liens et la conversion des données. Ils ne garantissent pas que les pages AliExpress seront accessibles depuis Render.
+## Déploiement Render
+
+Le Dockerfile utilise Node.js seul. Conserve le service Docker existant, ses variables et sa base Neon. Après le push, Render peut redéployer depuis GitHub. Aucun navigateur ni Python n’est requis.

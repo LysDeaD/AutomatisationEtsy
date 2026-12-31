@@ -359,3 +359,12 @@ td.empty{text-align:center;color:var(--text-dim);padding:28px}
 .order-detail-facts dd{margin:3px 0;font-weight:600}
 .order-insights{margin:12px 0}
 [data-order-deadline-alert]>.card{margin:12px 0}
+
+.ali-order-dialog { width:min(620px,94vw); max-height:88vh; overflow:auto; padding:22px; }
+.ali-order-dialog header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.ali-order-dialog h2 { margin:0; }
+.ali-order-dialog section, .ali-order-dialog form { margin-top:16px; }
+.ali-order-dialog .ali-order-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.ali-order-dialog .ali-error { color:#dc4545; }
+.ali-order-dialog input[type=checkbox] { width:auto; }
+.ali-order-dialog button { margin:4px 0; }

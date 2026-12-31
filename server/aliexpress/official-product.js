@@ -1,17 +1,11 @@
-import { createHmac } from "node:crypto";
+import { callAliExpress } from "./top-client.js";
 import { summarizeSkuPrices } from "./prices.js";
 import { extractAliExpressProductId } from "./product.js";
 
-const endpoint = "https://eco.taobao.com/router/rest";
-const method = "aliexpress.ds.product.get";
 const REFERENCE_COUNTRIES = ["FR", "DE", "US", "BR", "KR"];
 const TARGET_CURRENCY = "EUR";
 const TARGET_LANGUAGE = "FR";
 
-function sign(params, secret) {
-  const data = Object.keys(params).sort().map(key => key + params[key]).join("");
-  return createHmac("md5", secret).update(data, "utf8").digest("hex").toUpperCase();
-}
 function asList(value) { return Array.isArray(value) ? value : value ? [value] : []; }
 
 function plainText(value, maxLength = 12000) {
@@ -24,31 +18,9 @@ function plainText(value, maxLength = 12000) {
     .replace(/[\t ]+/g, " ").replace(/\n\s*/g, "\n").trim().slice(0, maxLength);
 }
 
-async function lookupCountry(productId, country, { appKey, appSecret, accessToken }, fetchPage) {
-  const params = {
-    app_key: appKey,
-    format: "json",
-    method,
-    session: accessToken,
-    sign_method: "hmac",
-    ship_to_country: country,
-    target_currency: TARGET_CURRENCY,
-    target_language: TARGET_LANGUAGE,
-    timestamp: new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 19).replace("T", " "),
-    v: "2.0",
-    product_id: productId,
-  };
-  params.sign = sign(params, appSecret);
-  const response = await fetchPage(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8", Accept: "application/json" },
-    body: new URLSearchParams(params),
-    signal: AbortSignal.timeout(15000),
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(`AliExpress API HTTP ${response.status}`);
-  if (body.error_response) throw new Error(`AliExpress API: ${body.error_response.sub_msg || body.error_response.msg || "requête refusée"}`);
-  const result = body.aliexpress_ds_product_get_response?.result || body.result;
+export async function lookupAliExpressCountry(productId, country, credentials, fetchPage = fetch) {
+  const body = await callAliExpress("aliexpress.ds.product.get", { product_id: productId, ship_to_country: country, target_currency: TARGET_CURRENCY, target_language: TARGET_LANGUAGE }, credentials, fetchPage);
+  const result = body.result;
   const base = result?.ae_item_base_info_dto;
   if (!base) throw new Error(`AliExpress n’a pas renvoyé la fiche pour ${country}.`);
   const skuRows = result.ae_item_sku_info_dtos?.ae_item_sku_info_d_t_o;
@@ -67,7 +39,7 @@ async function lookupCountry(productId, country, { appKey, appSecret, accessToke
     range: property.attr_value_start != null || property.attr_value_end != null ? { min: property.attr_value_start ?? null, max: property.attr_value_end ?? null } : null,
   }));
   const skuDetails = skus.map(sku => ({
-    id: sku.sku_code || null, sku: sku.sku_code || null,
+    id: sku.id || sku.sku_code || null, sku: sku.sku_code || null, skuAttr: sku.id || null,
     price: sku.offer_sale_price ?? sku.sku_price ?? null,
     originalPrice: sku.sku_price ?? null,
     bulkPrice: sku.offer_bulk_sale_price ?? null,
@@ -134,7 +106,7 @@ export async function lookupOfficialAliExpressProduct(productUrl, userCredential
   const credentials = userCredentials ? { appKey:userCredentials.appKey, appSecret:userCredentials.appSecret, accessToken:userCredentials.accessToken } : null;
   const configured = credentials?.appKey && credentials?.appSecret && credentials?.accessToken;
   if (!configured) throw new Error("Configure tes identifiants AliExpress dans Connexion API pour consulter un produit.");
-  const settled = await Promise.allSettled(REFERENCE_COUNTRIES.map(country => lookupCountry(productId, country, credentials, fetchPage)));
+  const settled = await Promise.allSettled(REFERENCE_COUNTRIES.map(country => lookupAliExpressCountry(productId, country, credentials, fetchPage)));
   const markets = settled.filter(item => item.status === "fulfilled").map(item => item.value);
   if (!markets.length) {
     const failure = settled.find(item => item.status === "rejected");

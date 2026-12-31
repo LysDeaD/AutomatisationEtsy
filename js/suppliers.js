@@ -15,7 +15,7 @@ function supplierState(p){
 
 function supplierMarkets(f){
   if(!f.marketData?.length)return'';
-  return `<details class="sp-markets"><summary>Prix et livraison de la page importée</summary><ul>${f.marketData.map(m=>`<li><span>${esc(m.country)}</span><span>${m.price==null?'—':`${Number(m.price).toFixed(2)} ${esc(m.currency||'€')}`}${m.deliveryDays?`, ${esc(m.deliveryDays)} j`:''}</span></li>`).join('')}</ul></details>`;
+  return `<details class="sp-markets"><summary>Prix et livraison importés</summary><ul>${f.marketData.map(m=>`<li><span>${esc(m.country)}</span><span>${m.price==null?'—':`${Number(m.price).toFixed(2)} ${esc(m.currency||'€')}`}${m.deliveryDays?`, ${esc(m.deliveryDays)} j`:''}</span></li>`).join('')}</ul></details>`;
 }
 
 function supplierImportedDetails(f){
@@ -52,14 +52,8 @@ V.suppliers=['Fournisseurs',()=>{
   const tab=(key,label)=>`<button type="button" class="btn small${supplierFilter===key?' primary':''}" data-sf="${key}" aria-pressed="${supplierFilter===key}">${label}</button>`;
   return `<div class="sp-page"><p class="sp-lead">Pour chaque produit, choisis chez qui l’acheter. « Tu gagnes » est le prix de vente moins l’achat, le port et les frais estimés.</p>
     <div class="sp-filters">${tab('all',`Tous les produits (${D.prod.length})`)}${tab('todo',`À régler (${todo.length})`)}</div>
-    ${legacySupplierNotice()}${shown.map(supplierProduct).join('')||`<div class="card note">${D.prod.length?'Rien à régler pour le moment.':'Ajoute d’abord un produit pour pouvoir lui associer un fournisseur.'}</div>`}</div>`;
+    ${shown.map(supplierProduct).join('')||`<div class="card note">${D.prod.length?'Rien à régler pour le moment.':'Ajoute d’abord un produit pour pouvoir lui associer un fournisseur.'}</div>`}</div>`;
 }];
-
-function legacySupplierNotice(){
-  const old=D.four.filter(f=>f.simulated);
-  if(!old.length)return '';
-  return '<details class="card"><summary>Anciennes données de simulation ('+old.length+')</summary><p>Ces fiches sont exclues des calculs et des alertes. Ajoute les fournisseurs réels avant de supprimer les anciennes fiches.</p><ul>'+old.map(f=>'<li>'+esc(f.produit)+' · '+esc(f.nom)+' '+B('Supprimer','del','four:'+D.four.indexOf(f),'danger')+'</li>').join('')+'</ul></details>';
-}
 
 function supplierFields(o){
   const product=o.produit||supplierPreset,field=(label,name,value,attrs)=>`<label>${label}<input class="input-mini" name="${name}" value="${esc(value)}" ${attrs}></label>`;

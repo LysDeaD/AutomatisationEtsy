@@ -1,6 +1,7 @@
 import { Router } from "express";
 import Busboy from "busboy";
 import { pool } from "../db/index.js";
+import { registerAliOrderRoutes } from "../aliexpress/order-routes.js";
 import { lookupSupplierProduct } from "../aliexpress/supplier-lookup.js";
 import { getAliExpressCredentials } from "../aliexpress/oauth-routes.js";
 import { createReceiptShipment, restockEtsyListing, getEtsyBuyerPrices, getEtsyListingDetails, getEtsyShopFinances, getEtsyListingOptions, getEtsyVariationProperties, getEtsyShopSettings, updateEtsyShopSettings, saveEtsyShopSection, deleteEtsyShopSection, saveEtsyReadinessProfile, deleteEtsyReadinessProfile, saveEtsyShippingProfile, deleteEtsyShippingProfile, createEtsyShippingDestination, deleteEtsyShippingDestination, createEtsyDraftListing, updateEtsyListing, setEtsyDraftInventory, uploadEtsyListingImage, uploadEtsyListingVideo, publishEtsyListing } from "../etsy/oauth.js";
@@ -535,7 +536,7 @@ router.post("/shops/:shopId/suppliers/lookup", requireApiActive, async (req, res
     const shop = await pool.query("SELECT id FROM shops WHERE id=$1", [req.params.shopId]);
     if (!shop.rowCount) return res.status(404).json({ error: "Shop not found" });
     const result = await lookupSupplierProduct(productUrl, () => getAliExpressCredentials(req.user.id));
-    await logUserAction(req.user.id, `Conseiller produit AliExpress consulté${result.productId ? ` (ID ${result.productId})` : ""} avec la source ${result.productDetails?.source === "official-api" ? "API officielle" : "lecteur de pages"}.`, req.params.shopId);
+    await logUserAction(req.user.id, `Conseiller produit AliExpress consulté${result.productId ? ` (ID ${result.productId})` : ""} avec la source API officielle.`, req.params.shopId);
     res.json(result);
   } catch (error) {
     console.error("AliExpress product lookup failed:", error.message);
@@ -793,6 +794,8 @@ router.get("/shops/:shopId/orders", async (req, res) => {
               CASE o.status WHEN 'received' THEN 'Commande client reçue' WHEN 'supplier_paid' THEN 'Commandée fournisseur'
                 WHEN 'shipped' THEN 'Expédiée' WHEN 'delivered' THEN 'Livrée' WHEN 'cancelled' THEN 'Annulée' ELSE o.status END AS statut,
               o.sale_amount, o.supplier_order_reference, o.carrier_name, o.tracking_code, o.shipped_at, o.purchase_date, o.created_at, o.etsy_order_details,
+              (SELECT COUNT(*)::int FROM aliexpress_order_links a WHERE a.order_id=o.id AND a.state='linked') AS ali_linked_count,
+              (SELECT COUNT(*)::int FROM aliexpress_order_links a WHERE a.order_id=o.id AND a.state IN ('pending','uncertain')) AS ali_pending_count,
               COALESCE(SUM(l.quantity * (f.item_price + f.shipping_price)),0) AS supplier_cost,
               COALESCE(SUM(CASE WHEN l.quantity>0 AND f.id IS NULL THEN l.quantity ELSE 0 END),0)::int AS uncosted_units,
               o.progress_bucket, o.progress_step_id, s.name AS progress_step_name, o.manually_completed_at,
@@ -813,23 +816,6 @@ router.get("/shops/:shopId/orders", async (req, res) => {
     console.error("List orders failed:", error.message);
     res.status(500).json({ error: "Could not load orders" });
   }
-});
-
-router.post("/shops/:shopId/orders/:orderId/supplier", async (req, res) => {
-  if (!asPositiveId(req.params.shopId) || !asPositiveId(req.params.orderId)) return res.status(400).json({ error: "Identifiant de commande invalide." });
-  const reference = String(req.body?.reference || "").trim();
-  if (reference.length > 200) return res.status(400).json({ error: "La référence fournisseur est trop longue." });
-  try {
-    const result = await pool.query(
-      `UPDATE orders SET status='supplier_paid', supplier_order_reference=$1, updated_at=NOW()
-       WHERE id=$2 AND shop_id=$3 AND status IN ('received','supplier_paid') RETURNING id,external_order_id`,
-      [reference || null, req.params.orderId, req.params.shopId]
-    );
-    if (!result.rowCount) return res.status(409).json({ error: "Commande introuvable ou déjà expédiée/annulée." });
-    await logUserAction(req.user.id, `Commande Etsy #${result.rows[0].external_order_id} enregistrée comme commandée chez le fournisseur${reference ? ` (réf. ${reference})` : ""}.`, req.params.shopId);
-    await sendDiscordAlert(req.user.id, "orders", { title: "Commande fournisseur enregistrée", fields: [{ name: "Commande Etsy", value: `#${result.rows[0].external_order_id}` }, ...(reference ? [{ name: "Référence fournisseur", value: reference }] : [])], color: 0x5865f2 });
-    res.json({ ok: true });
-  } catch (error) { console.error("Supplier order update failed:", error.message); res.status(500).json({ error: "Impossible d’enregistrer l’étape fournisseur." }); }
 });
 
 router.post("/shops/:shopId/orders/:orderId/ship", requireApiActive, async (req, res) => {
@@ -855,5 +841,6 @@ router.post("/shops/:shopId/orders/:orderId/ship", requireApiActive, async (req,
     res.status(502).json({ error: error.message || "Etsy n’a pas accepté les informations d’expédition." });
   }
 });
+registerAliOrderRoutes(router);
 export default router;
 
