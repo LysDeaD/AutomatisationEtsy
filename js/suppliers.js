@@ -21,7 +21,7 @@ function supplierMarkets(f){
 function supplierImportedDetails(f){
   const d=f.marketData?.find(m=>m.productDetails)?.productDetails;if(!d)return "";
   const variants=(d.variants||[]).map(v=>"<li>"+esc(v.id)+" · "+(v.price==null?"Prix inconnu":esc(v.price)+" "+esc(d.currency||""))+" · Stock "+esc(v.stock??"inconnu")+"</li>").join("");
-  const attributes=(d.attributes||[]).map(a=>"<li>"+esc(a.name)+" · "+(a.values||[]).map(v=>esc(v.name)).join(", ")+"</li>").join("");
+  const attributes=(d.attributes||[]).map(a=>"<li>"+esc(a.name)+" · "+(a.values||[{name:a.value}]).map(v=>esc(v.name)).join(", ")+"</li>").join("");
   return '<details class="sp-markets"><summary>Fiche AliExpress importée</summary><p>'+esc(d.title)+'</p><h4>Caractéristiques</h4>'+(attributes?'<ul>'+attributes+'</ul>':'<p>Non disponibles</p>')+'<h4>Variantes</h4>'+(variants?'<ul>'+variants+'</ul>':'<p>Non disponibles</p>')+'</details>';
 }
 
