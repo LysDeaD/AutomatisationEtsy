@@ -20,11 +20,14 @@ test("only HTTPS AliExpress product URLs are accepted", () => {
 });
 test("official requests are signed and no page reader is used", async () => {
   await callAliExpress("aliexpress.ds.product.get",{product_id:input.productId},credentials,async (endpoint,options) => {
-    assert.equal(endpoint,"https://eco.taobao.com/router/rest");
-    const params = Object.fromEntries(options.body);
+    const url = new URL(endpoint);
+    assert.equal(url.origin + url.pathname,"https://api-sg.aliexpress.com/sync");
+    const params = Object.fromEntries(url.searchParams);
+    assert.equal(params.sign_method,"sha256");
+    assert.match(params.timestamp,/^\d{13}$/);
     const signature = params.sign; delete params.sign;
     const source = Object.keys(params).sort().map(k=>k+params[k]).join("");
-    assert.equal(signature,createHmac("md5","secret").update(source).digest("hex").toUpperCase());
+    assert.equal(signature,createHmac("sha256","secret").update(source).digest("hex").toUpperCase());
     return Response.json({aliexpress_ds_product_get_response:{result:{}}});
   });
   await assert.rejects(lookupSupplierProduct(url,async()=>null),/Connecte/);
@@ -73,4 +76,25 @@ test("preserves large numeric IDs returned by TOP", async () => {
   const body = await callAliExpress("aliexpress.ds.trade.order.get",{order_id:"123456789"},credentials,async()=>
     new Response('{"aliexpress_ds_trade_order_get_response":{"result":{"id":1234567890123456789}}}'));
   assert.equal(body.result.id,"1234567890123456789");
+});
+
+test("rejects an invalid app key without querying every country", async () => {
+  let calls = 0;
+  await assert.rejects(lookupOfficialAliExpressProduct(
+    "https://www.aliexpress.us/item/3256811977026013.html?gatewayAdapt=4itemAdapt", credentials,
+    async () => {
+      calls++;
+      return Response.json({error_response:{code:29,msg:"Invalid app Key"}});
+    }), error => error.code === "invalid_app_key" && !error.message.includes("secret"));
+  assert.equal(calls,1);
+});
+
+test("keeps delivery addresses out of the gateway URL for order placement", async () => {
+  await callAliExpress("aliexpress.trade.buy.placeorder", {
+    param_place_order_request4_open_api_d_t_o:'{"address":"private address"}'
+  }, credentials, async (endpoint, options) => {
+    assert.equal(new URL(endpoint).search,"");
+    assert.ok(options.body.get("param_place_order_request4_open_api_d_t_o").includes("private address"));
+    return Response.json({aliexpress_trade_buy_placeorder_response:{result:{is_success:true}}});
+  });
 });

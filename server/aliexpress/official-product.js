@@ -106,11 +106,15 @@ export async function lookupOfficialAliExpressProduct(productUrl, userCredential
   const credentials = userCredentials ? { appKey:userCredentials.appKey, appSecret:userCredentials.appSecret, accessToken:userCredentials.accessToken } : null;
   const configured = credentials?.appKey && credentials?.appSecret && credentials?.accessToken;
   if (!configured) throw new Error("Configure tes identifiants AliExpress dans Connexion API pour consulter un produit.");
-  const settled = await Promise.allSettled(REFERENCE_COUNTRIES.map(country => lookupAliExpressCountry(productId, country, credentials, fetchPage)));
+  // Stop immediately on application or session errors before requesting every market.
+  const first = await lookupAliExpressCountry(productId, REFERENCE_COUNTRIES[0], credentials, fetchPage)
+    .then(value => ({status:"fulfilled",value}), reason => ({status:"rejected",reason}));
+  if (first.status === "rejected" && ["invalid_app_key","invalid_session","network_error"].includes(first.reason?.code)) throw first.reason;
+  const settled = [first, ...await Promise.allSettled(REFERENCE_COUNTRIES.slice(1).map(country => lookupAliExpressCountry(productId, country, credentials, fetchPage)))];
   const markets = settled.filter(item => item.status === "fulfilled").map(item => item.value);
   if (!markets.length) {
     const failure = settled.find(item => item.status === "rejected");
-    throw new Error(failure?.reason?.message || "AliExpress n’a renvoyé aucun marché de référence.");
+    throw failure?.reason || new Error("AliExpress n’a renvoyé aucun marché de référence.");
   }
   const primary = markets.find(market => market.country === "FR") || markets[0];
   return {
