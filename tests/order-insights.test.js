@@ -2,7 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { orderDetailsFromReceipt } from "../server/order-insights.js";
+import { orderDetailsFromReceipt, receiptPurchaseDate } from "../server/order-insights.js";
+
+test("uses Etsy creation timestamp and safe receipt date fallbacks", () => {
+  assert.equal(receiptPurchaseDate({create_timestamp:1799990000}),new Date(1799990000*1000).toISOString());
+  assert.equal(receiptPurchaseDate({create_timestamp:null,create_date:"2026-12-30T12:00:00Z"}),"2026-12-30T12:00:00.000Z");
+  assert.equal(receiptPurchaseDate({create_timestamp:0,create_date:"not-a-date"}),null);
+});
 
 test("captures Etsy order details without address lines", () => {
   const details = orderDetailsFromReceipt({
