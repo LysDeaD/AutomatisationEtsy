@@ -838,9 +838,15 @@ router.get("/shops/:shopId/orders", async (req, res) => {
               o.sale_amount, o.supplier_order_reference, o.carrier_name, o.tracking_code, o.shipped_at, o.purchase_date, o.created_at, o.etsy_order_details,
               (SELECT COUNT(*)::int FROM aliexpress_order_links a WHERE a.order_id=o.id AND a.state='linked') AS ali_linked_count,
               (SELECT COUNT(*)::int FROM aliexpress_order_links a WHERE a.order_id=o.id AND a.state IN ('pending','uncertain')) AS ali_pending_count,
-              COALESCE(SUM(CASE WHEN q.status='available' AND q.currency='EUR'
-                THEN l.quantity*q.item_price+q.shipping_total ELSE 0 END),0) AS supplier_cost,
-              COALESCE(SUM(CASE WHEN l.quantity>0 AND (q.status IS DISTINCT FROM 'available' OR q.currency IS DISTINCT FROM 'EUR')
+              COALESCE(SUM(CASE
+                WHEN q.status='available' AND q.currency='EUR' THEN l.quantity*q.item_price+q.shipping_total
+                WHEN f.id IS NOT NULL AND COALESCE(f.item_price,0)>0 THEN l.quantity*(f.item_price+COALESCE(f.shipping_price,0))
+                ELSE 0 END),0) AS supplier_cost,
+              COALESCE(SUM(CASE WHEN l.quantity>0 AND q.status IS DISTINCT FROM 'available'
+                AND f.id IS NOT NULL AND COALESCE(f.item_price,0)>0 THEN l.quantity ELSE 0 END),0)::int AS estimated_cost_units,
+              COALESCE(SUM(CASE WHEN l.quantity>0 AND (f.id IS NULL OR
+                (q.status IS DISTINCT FROM 'available' AND COALESCE(f.item_price,0)<=0) OR
+                (q.status='available' AND q.currency IS DISTINCT FROM 'EUR' AND COALESCE(f.item_price,0)<=0))
                 THEN l.quantity ELSE 0 END),0)::int AS uncosted_units,
               o.progress_bucket, o.progress_step_id, s.name AS progress_step_name, o.manually_completed_at,
               (COALESCE(o.tracking_code,'')<>'' OR o.manually_completed_at IS NOT NULL OR o.status IN ('shipped','delivered')) AS is_completed
