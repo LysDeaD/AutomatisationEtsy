@@ -75,7 +75,7 @@ async function refresh(userId,shopId,force) {
     ORDER BY d.orders DESC`,[shopId,force===true]);
   if (!result.rowCount) return {updated:0};
   const credentials=await getAliExpressCredentials(userId);
-  if (!credentials) throw new Error("Connecte AliExpress dans Connexion API pour calculer les livraisons.");
+  if (!credentials) throw new Error("Autorise ton compte AliExpress dans Fournisseurs pour calculer les livraisons.");
   let cursor=0,updated=0;
   async function worker() {
     while(cursor<result.rows.length) {
