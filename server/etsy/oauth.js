@@ -714,9 +714,7 @@ export async function processEtsyWebhook(payload) {
         const db = await pool.connect();
         try {
           await db.query("BEGIN");
-          const timestamp = Number(receipt.create_timestamp);
-          const purchaseDate = receipt.create_timestamp != null && Number.isFinite(timestamp) && timestamp > 0
-            ? new Date(timestamp * 1000).toISOString() : null;
+          const purchaseDate = receiptPurchaseDate(receipt);
           const saved = await db.query(
             "UPDATE orders SET etsy_order_details=$1::jsonb,purchase_date=COALESCE($2,purchase_date),sale_amount=$3,updated_at=NOW() WHERE shop_id=$4 AND external_order_id=$5 RETURNING id",
             [JSON.stringify(orderDetailsFromReceipt(receipt)), purchaseDate, listingPrice(receipt.grandtotal), shopId, receiptMatch[1]]
