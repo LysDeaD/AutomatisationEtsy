@@ -88,3 +88,10 @@ Références officielles [création de commande](https://developer.alibaba.com/d
 ## Déploiement Render
 
 Le Dockerfile utilise Node.js seul. Conserve le service Docker existant, ses variables et sa base Neon. Après le push, Render peut redéployer depuis GitHub. Aucun navigateur ni Python n’est requis.
+### Tarifs fournisseurs par destination
+
+Applique `server/db/migrations/028_supplier_destination_quotes.sql` dans Neon avant de déployer cette version.
+Les pays sont classés selon le nombre de commandes Etsy enregistrées pour chaque annonce, hors commandes annulées.
+À l’ouverture de la boutique et après la synchronisation des commandes, le site consulte AliExpress pour les pays et quantités rencontrés. Les tarifs sont conservés 24 heures et peuvent être actualisés depuis Fournisseurs.
+La marge estimée utilise le prix unitaire et le port total du devis correspondant au pays et à la quantité de chaque ligne. Les devis sont des estimations actuelles, pas les montants réellement payés. Les variantes utilisent la sélection enregistrée chez le fournisseur.
+Une destination sans service renvoyé apparaît dans les problèmes et les alertes si elle concerne le fournisseur sélectionné. Un échec de lecture reste indiqué comme inconnu et peut être relancé. La marge est marquée incomplète si des coûts manquent.

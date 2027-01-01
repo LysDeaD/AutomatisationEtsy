@@ -39,3 +39,12 @@ test("keeps the original currency when EUR is unavailable", async () => {
   ]));
   assert.equal(quote.selected.currency,"USD");
 });
+
+test("does not interpret an incomplete or rejected response as an unavailable destination",async()=>{
+  await assert.rejects(()=>getSupplierFreightQuote(input,{},async()=>({result:{success:true}})));
+  await assert.rejects(()=>getSupplierFreightQuote(input,{},async()=>({result:{
+    success:true,error_desc:"product id is needed.",
+    aeop_freight_calculate_result_for_buyer_d_t_o_list:{aeop_freight_calculate_result_for_buyer_dto:[]}
+  }})));
+  await assert.rejects(()=>getSupplierFreightQuote(input,{},async()=>response([{error_code:1}])));
+});

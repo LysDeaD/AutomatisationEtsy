@@ -11,6 +11,7 @@ import { requireApiActive } from "../auth.js";
 import { logUserAction } from "../audit.js";
 import { sendDiscordAlert } from "../discord.js";
 import { syncSupplierPriceAlerts } from "../supplier-price-alerts.js";
+import { supplierDestinations, refreshSupplierDestinations } from "../supplier-destinations.js";
 import { syncActiveListings, syncShopReceipts } from "../etsy/oauth.js";
 
 const router = Router();
@@ -33,6 +34,21 @@ router.param("shopId", async (req, res, next, shopId) => {
 const asPositiveId = value => /^\d+$/.test(String(value)) && Number(value) > 0;
 const asHexColor = value => typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
 const asNonNegativeInt = value => Number.isInteger(Number(value)) && Number(value) >= 0;
+
+router.get("/shops/:shopId/supplier-destinations", async (req,res) => {
+  try { res.json(await supplierDestinations(req.params.shopId)); }
+  catch(error) {
+    console.error("Supplier destinations read failed:",error.message);
+    res.status(503).json({error:"Destinations indisponibles. Vérifie la migration 028 dans Neon."});
+  }
+});
+router.post("/shops/:shopId/supplier-destinations/refresh", requireApiActive, async (req,res) => {
+  try { res.json(await refreshSupplierDestinations(req.user.id,req.params.shopId,req.body?.force===true)); }
+  catch(error) {
+    console.error("Supplier destinations refresh failed:",error.message);
+    res.status(503).json({error:error.message||"Actualisation des destinations impossible."});
+  }
+});
 const asScore = value => value === null || value === "" || (asNonNegativeInt(value) && Number(value) <= 100);
 
 function receiveListingMedia(req) {
@@ -519,6 +535,7 @@ router.get("/shops/:shopId/suppliers", async (req, res) => {
               f.image_url AS img, f.item_price AS prix, f.shipping_price AS port,
               f.delivery_days AS jours, f.dispute_percent AS lit, f.market_data,
               CASE WHEN f.blocked THEN 'Oui' ELSE 'Non' END AS bloque, f.is_simulated AS simulated,
+              (p.selected_supplier_id IS NOT NULL) AS has_selected,
               CASE WHEN p.selected_supplier_id = f.id THEN TRUE ELSE FALSE END AS selected
        FROM suppliers f JOIN products p ON p.id = f.product_id
        WHERE p.shop_id = $1 ORDER BY p.id, f.id`, [req.params.shopId]
@@ -633,6 +650,7 @@ router.put("/shops/:shopId/suppliers/:supplierId", async (req, res) => {
       [name, url, image, price, shipping, days, disputes, blocked, false, JSON.stringify(marketData), req.params.shopId, req.params.supplierId]
     );
     if (!result.rowCount) return res.status(404).json({ error: "Supplier not found" });
+    await pool.query("DELETE FROM supplier_destination_quotes WHERE supplier_id=$1",[req.params.supplierId]);
     await logUserAction(req.user.id, `Fournisseur modifié : « ${result.rows[0].name} » pour « ${result.rows[0].product_name} » (${price.toFixed(2)} + ${shipping.toFixed(2)} de port).`, req.params.shopId);
     await syncSupplierPriceAlerts(req.user.id,req.params.shopId,result.rows[0].product_id);
     res.json({ id: Number(result.rows[0].id) });
@@ -820,8 +838,10 @@ router.get("/shops/:shopId/orders", async (req, res) => {
               o.sale_amount, o.supplier_order_reference, o.carrier_name, o.tracking_code, o.shipped_at, o.purchase_date, o.created_at, o.etsy_order_details,
               (SELECT COUNT(*)::int FROM aliexpress_order_links a WHERE a.order_id=o.id AND a.state='linked') AS ali_linked_count,
               (SELECT COUNT(*)::int FROM aliexpress_order_links a WHERE a.order_id=o.id AND a.state IN ('pending','uncertain')) AS ali_pending_count,
-              COALESCE(SUM(l.quantity * (f.item_price + f.shipping_price)),0) AS supplier_cost,
-              COALESCE(SUM(CASE WHEN l.quantity>0 AND f.id IS NULL THEN l.quantity ELSE 0 END),0)::int AS uncosted_units,
+              COALESCE(SUM(CASE WHEN q.status='available' AND q.currency='EUR'
+                THEN l.quantity*q.item_price+q.shipping_total ELSE 0 END),0) AS supplier_cost,
+              COALESCE(SUM(CASE WHEN l.quantity>0 AND (q.status IS DISTINCT FROM 'available' OR q.currency IS DISTINCT FROM 'EUR')
+                THEN l.quantity ELSE 0 END),0)::int AS uncosted_units,
               o.progress_bucket, o.progress_step_id, s.name AS progress_step_name, o.manually_completed_at,
               (COALESCE(o.tracking_code,'')<>'' OR o.manually_completed_at IS NOT NULL OR o.status IN ('shipped','delivered')) AS is_completed
        FROM orders o LEFT JOIN order_progress_steps s ON s.id=o.progress_step_id AND s.shop_id=o.shop_id
@@ -834,6 +854,8 @@ router.get("/shops/:shopId/orders", async (req, res) => {
              (SELECT COUNT(*) FROM suppliers only_supplier WHERE only_supplier.product_id=p.id AND only_supplier.blocked=FALSE AND only_supplier.is_simulated=FALSE)=1))
          ORDER BY supplier.id LIMIT 1
        ) f ON TRUE
+       LEFT JOIN supplier_destination_quotes q ON q.supplier_id=f.id
+         AND q.country=o.etsy_order_details->>'country' AND q.quantity=l.quantity
        WHERE o.shop_id=$1 GROUP BY o.id,s.id ORDER BY o.created_at DESC,o.id DESC`, [req.params.shopId]
     )).rows);
   } catch (error) {

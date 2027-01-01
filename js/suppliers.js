@@ -1,5 +1,69 @@
 // Page Fournisseurs : une carte par produit, ses fournisseurs classés du moins cher au plus cher.
 let supplierFilter='all',supplierPreset='';
+const supplierDestinationData=new Map(),supplierDestinationJobs=new Map();
+const destinationNames=new Intl.DisplayNames(['fr'],{type:'region'});
+const destinationName=code=>{try{return destinationNames.of(code)||code}catch{return code}};
+
+async function loadSupplierDestinations(shopId,refresh=false,force=false){
+  if(!shopId)return;
+  const key=String(shopId);
+  if(supplierDestinationJobs.has(key))return supplierDestinationJobs.get(key);
+  const job=(async()=>{
+    const read=async()=>{
+      const response=await fetch('/api/shops/'+shopId+'/supplier-destinations'),data=await response.json();
+      if(!response.ok)throw Error(data.error||'Destinations indisponibles.');
+      supplierDestinationData.set(key,data);
+    };
+    try{
+      await read();
+      if(refresh&&!paused){
+        const response=await fetch('/api/shops/'+shopId+'/supplier-destinations/refresh',{method:'POST',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({force})});
+        const result=await response.json();
+        if(!response.ok)throw Error(result.error||'Actualisation AliExpress impossible.');
+        await read();
+        if(Number(activeShopId)===Number(shopId))await loadLiveOrders();
+      }
+    }catch(error){
+      supplierDestinationData.set(key,{...supplierDestinationData.get(key),error:error.message});
+    }
+    if(Number(activeShopId)===Number(shopId)&&!$('dlg')?.open&&['suppliers','finance','analytics','overview','alerts'].includes(view))draw();
+  })().finally(()=>supplierDestinationJobs.delete(key));
+  supplierDestinationJobs.set(key,job);
+  return job;
+}
+
+function supplierDestinationRows(f,shopId=activeShopId){
+  const data=supplierDestinationData.get(String(shopId));
+  if(!data)return [];
+  const grouped=new Map();
+  for(const d of data.demand||[]){
+    if(Number(d.product_id)!==Number(f.productId))continue;
+    const row=grouped.get(d.country)||{country:d.country,orders:Number(d.country_orders)||0,quantities:[]};
+    const quote=(data.quotes||[]).find(q=>Number(q.supplier_id)===Number(f.id)&&q.country===d.country&&Number(q.quantity)===Number(d.quantity));
+    row.quantities.push({quantity:Number(d.quantity),quote});grouped.set(d.country,row);
+  }
+  return [...grouped.values()].sort((a,b)=>b.orders-a.orders||a.country.localeCompare(b.country));
+}
+function supplierDestinationAlerts(){
+  return D.four.flatMap(f=>{
+    const chosen=f.selected||!f.hasSelected&&(!f.bloque||f.bloque==='Non')&&D.four.filter(s=>s.productId===f.productId&&s.shopId===f.shopId&&s.bloque!=='Oui').length===1;
+    if(!chosen||f.bloque==='Oui')return [];
+    return supplierDestinationRows(f,f.shopId||activeShopId).filter(r=>r.quantities.some(q=>q.quote?.status==='unavailable'))
+      .map(r=>({product:f.produit,supplier:f.nom,country:r.country}));
+  });
+}
+function supplierDestinationsPanel(f){
+  const rows=supplierDestinationRows(f),state=supplierDestinationData.get(String(activeShopId));
+  if(!rows.length)return '<p class="note">'+esc(state?.error||'Aucune destination de commande connue pour ce produit. Synchronise les commandes Etsy pour afficher les pays.')+'</p>';
+  return (state?.error?'<p class="note" role="alert">'+esc(state.error)+'</p>':'')+'<details class="sp-markets" open><summary>Livraison par pays · commandes Etsy</summary><ul>'+rows.map(r=>{
+    const labels=r.quantities.map(({quantity,quote:q})=>{
+      const status=q?.status==='available'?'Disponible · '+eur(q.item_price)+' / unité + '+eur(q.shipping_total)+' de port':q?.status==='unavailable'?'Non desservi':'Tarif inconnu';
+      return quantity+' unité(s) · '+status;
+    }).join(' | ');
+    return '<li><span><b>'+esc(destinationName(r.country))+'</b> · '+r.orders+' commande(s)</span><span>'+esc(labels)+'</span></li>';
+  }).join('')+'</ul></details>';
+}
 
 const supplierChosen=(p,f)=>activeShopId?Boolean(f.selected):p.f===f.nom;
 
@@ -38,7 +102,7 @@ function supplierRow(p,f){
       <div><dt>Livraison</dt><dd>${f.jours==null?'—':esc(f.jours)+' j'}</dd><small>${f.lit?esc(f.lit)+' % de litiges':'Aucun litige enregistré'}</small></div>
     </dl>
     <div class="sp-actions">${!chosen&&!blocked?B('Utiliser ce fournisseur','use',f.id,'primary'):''}${external(link,'Voir sur AliExpress')}${B('Modifier','edit','four:'+i)}${B('Supprimer','del','four:'+i,'danger')}</div>
-    ${supplierMarkets(f)}${supplierImportedDetails(f)}</li>`;
+    ${supplierDestinationsPanel(f)}${supplierMarkets(f)}${supplierImportedDetails(f)}</li>`;
 }
 
 function supplierProduct(p){
@@ -52,7 +116,8 @@ function supplierProduct(p){
 V.suppliers=['Fournisseurs',()=>{
   const todo=D.prod.filter(p=>supplierState(p).todo),shown=supplierFilter==='todo'?todo:D.prod;
   const tab=(key,label)=>`<button type="button" class="btn small${supplierFilter===key?' primary':''}" data-sf="${key}" aria-pressed="${supplierFilter===key}">${label}</button>`;
-  return `<div class="sp-page"><p class="sp-lead">Pour chaque produit, choisis chez qui l’acheter. « Tu gagnes » est le prix de vente moins l’achat, le port et les frais estimés.</p>
+  return `<div class="sp-page"><p class="sp-lead">Pour chaque produit, choisis chez qui l’acheter. Les destinations sont classées selon les commandes Etsy du produit. Les montants par pays sont des estimations AliExpress.</p>
+    ${activeShopId?`<p><button class="btn small" type="button" data-sd-refresh ${paused?'disabled':''}>Actualiser les livraisons</button></p>`:''}
     <div class="sp-filters">${tab('all',`Tous les produits (${D.prod.length})`)}${tab('todo',`À régler (${todo.length})`)}</div>
     ${shown.map(supplierProduct).join('')||`<div class="card note">${D.prod.length?'Rien à régler pour le moment.':'Ajoute d’abord un produit pour pouvoir lui associer un fournisseur.'}</div>`}</div>`;
 }];
@@ -73,6 +138,9 @@ function supplierFields(o){
 
 // Phase de capture : le produit est mémorisé avant que app.js ouvre la fenêtre.
 document.addEventListener('click',event=>{
+  const refresh=event.target.closest('[data-sd-refresh]');
+  if(refresh){refresh.disabled=true;refresh.textContent='Calcul des livraisons…';
+    void loadSupplierDestinations(activeShopId,true,true).then(()=>{if(view==='suppliers')draw()});}
   const add=event.target.closest('[data-id="four:-1"]');
   if(add)supplierPreset=add.dataset.product||'';
   const filter=event.target.closest('[data-sf]');

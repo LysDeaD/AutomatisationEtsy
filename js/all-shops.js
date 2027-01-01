@@ -28,8 +28,25 @@ async function selectAllShops(){
     const failed=results.flatMap((item,i)=>item.status==='rejected'?[liveShops[i].name]:[]);
     allShopLoadError=failed.length?'Données indisponibles pour : '+failed.join(', ')+'. Les totaux affichés sont partiels.':'';
     D.prod=allShopData.flatMap(item=>item.products);D.cmd=allShopData.flatMap(item=>item.orders);D.four=allShopData.flatMap(item=>item.suppliers);
+    void refreshAllDestinations(allShopData,request);
   }catch(error){if(request===allShopRequest)allShopLoadError=error.message}
   finally{if(request===allShopRequest){allShopLoading=false;$('storeSelect').disabled=false;draw()}}
+}
+async function refreshAllDestinations(items,request){
+  for(const item of items){
+    if(!allShopsMode||request!==allShopRequest)return;
+    await refreshAllShopDestinations(item,request);
+  }
+}
+async function refreshAllShopDestinations(item,request){
+  try{
+    await loadSupplierDestinations(item.shop.id,true);
+    const orders=await readAllShopJson('/api/shops/'+item.shop.id+'/orders');
+    if(!allShopsMode||request!==allShopRequest)return;
+    item.orders=mapShopOrders(orders).map(order=>({...order,shopId:Number(item.shop.id),shopName:item.shop.name,shopCurrency:item.shop.currency||'EUR'}));
+    D.cmd=allShopData.flatMap(entry=>entry.orders);
+    if(!$('dlg')?.open)draw();
+  }catch(error){console.warn('Actualisation des coûts fournisseurs indisponible.',error.message)}
 }
 async function loadAllShopFinances(period='365'){
   if(!allShopsMode||allShopFinanceLoading||paused)return;
@@ -55,10 +72,11 @@ function allShopTotals(){
       return order.purchaseDate&&Number.isFinite(date)&&date>=min&&date<=max&&(order.statut!=='Annulée'||order.supplierOrderReference);
     });
     const cost=orders.reduce((sum,order)=>sum+order.supplierCost,0);
-    const group=groups.get(currency)||{currency,gross:0,refundTotal:0,salesNet:0,feesNet:0,marketingNet:0,etsyNet:0,supplierCost:0,profit:0,shops:[],truncated:false};
+    const uncosted=orders.reduce((sum,order)=>sum+(order.uncostedUnits||0),0);
+    const group=groups.get(currency)||{currency,gross:0,refundTotal:0,salesNet:0,feesNet:0,marketingNet:0,etsyNet:0,supplierCost:0,profit:0,uncosted:0,shops:[],truncated:false};
     for(const key of ['gross','refundTotal','salesNet','feesNet','marketingNet','etsyNet'])group[key]+=totals[key]||0;
-    group.supplierCost+=cost;group.profit+=totals.etsyNet-cost;
-    group.shops.push({name:shop.name,...totals,supplierCost:cost,profit:totals.etsyNet-cost});
+    group.supplierCost+=cost;group.profit+=totals.etsyNet-cost;group.uncosted+=uncosted;
+    group.shops.push({name:shop.name,...totals,supplierCost:cost,profit:totals.etsyNet-cost,uncosted});
     group.truncated ||= Boolean(data.payments?.truncated||data.ledger?.truncated);
     groups.set(currency,group);
   }
@@ -76,12 +94,12 @@ function allFinanceCards(){
     groups.map(group=>'<section class="card"><h2>Finances · '+esc(group.currency)+'</h2><div class="grid grid-3">'+
       kpi('Total des ventes',financeMoney(group.gross*100,group.currency),'text','finance')+
       kpi('Total ventes - frais Etsy',financeMoney(group.etsyNet*100,group.currency),'text','finance')+
-      kpi('Marge nette estimée',financeMoney(group.profit*100,group.currency),'text','finance')+
+      kpi('Marge nette estimée',group.uncosted?'Incomplète':financeMoney(group.profit*100,group.currency),'text','finance')+
       '</div>'+(group.truncated?'<p class="note">Etsy a plafonné une partie des données financières.</p>':'')+
       (view==='finance'?'<details class="finance-disclosure"><summary>Ventes, remboursements et frais</summary>'+
         table(['Poste','Montant'],[['Ventes',financeMoney(group.gross*100,group.currency)],['Remboursements',financeMoney(group.refundTotal*100,group.currency)],['Ventes après taxes et remboursements',financeMoney(group.salesNet*100,group.currency)],['Frais Etsy',financeMoney(group.feesNet*100,group.currency)],['Marketing',financeMoney(group.marketingNet*100,group.currency)],['Coûts fournisseurs',financeMoney(-group.supplierCost*100,group.currency)]])+
         '</details>'+allFinanceDetails(group)+allFinanceHistory(group)+'<details class="finance-disclosure"><summary>Répartition par boutique</summary>'+
-        table(['Boutique','Ventes','Après frais Etsy','Coûts fournisseurs','Marge estimée'],group.shops.map(shop=>[esc(shop.name),financeMoney(shop.gross*100,group.currency),financeMoney(shop.etsyNet*100,group.currency),financeMoney(-shop.supplierCost*100,group.currency),financeMoney(shop.profit*100,group.currency)]))+'</details>':'')+'</section>').join('');
+        table(['Boutique','Ventes','Après frais Etsy','Coûts fournisseurs','Marge estimée'],group.shops.map(shop=>[esc(shop.name),financeMoney(shop.gross*100,group.currency),financeMoney(shop.etsyNet*100,group.currency),financeMoney(-shop.supplierCost*100,group.currency),shop.uncosted?'Incomplète':financeMoney(shop.profit*100,group.currency)]))+'</details>':'')+'</section>').join('');
 }
 function allShopBreakdown(){
   return table(['Boutique','Produits','Commandes','Vues cumulées','Unités vendues'],allShopData.map(item=>[

@@ -9,8 +9,16 @@ export async function getAliFreight(productId, quantity, country, origin, creden
     param_aeop_freight_calculate_for_buyer_d_t_o:json
   },credentials);
   if (response.result?.success === false) throw new Error("AliExpress n’a pas pu calculer la livraison.");
-  const rows = response.result?.aeop_freight_calculate_result_for_buyer_d_t_o_list?.aeop_freight_calculate_result_for_buyer_dto;
-  return (Array.isArray(rows) ? rows : rows ? [rows] : []).filter(row =>
+  const list = response.result?.aeop_freight_calculate_result_for_buyer_d_t_o_list;
+  if (!list || !Object.hasOwn(list,"aeop_freight_calculate_result_for_buyer_dto"))
+    throw new Error("AliExpress n’a pas fourni de résultat de livraison exploitable.");
+  const rows = list.aeop_freight_calculate_result_for_buyer_dto;
+  const entries = Array.isArray(rows) ? rows : rows ? [rows] : [];
+  if (!entries.length && response.result?.error_desc)
+    throw new Error("AliExpress n’a pas confirmé la disponibilité de la livraison.");
+  if (entries.length && entries.every(row => row.success === false || (row.error_code != null && String(row.error_code) !== "0")))
+    throw new Error("AliExpress a refusé le calcul de livraison.");
+  return entries.filter(row =>
     (row.error_code == null || String(row.error_code) === "0") && row.success !== false && row.service_name
   ).map(row => ({service:row.service_name,amount:row.freight?.amount ?? null,
     currency:row.freight?.currency_code || null,estimatedDelivery:row.estimated_delivery_time || null}));
