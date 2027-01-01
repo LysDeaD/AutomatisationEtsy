@@ -10,6 +10,17 @@ const text = (value, max = 2000) => typeof value === "string" ? value.slice(0, m
 const days = value => value !== null && value !== undefined && Number.isInteger(Number(value)) && Number(value) >= 0
   ? Number(value) : null;
 
+export function receiptPurchaseDate(receipt) {
+  const timestamp = positiveTimestamp(receipt?.create_timestamp ?? receipt?.created_timestamp);
+  if (timestamp !== null) return new Date(timestamp * 1000).toISOString();
+  for (const candidate of [receipt?.create_date, receipt?.created_at]) {
+    if (typeof candidate !== "string" || !candidate.trim()) continue;
+    const parsed = new Date(candidate);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  return null;
+}
+
 export function orderDetailsFromReceipt(receipt) {
   const transactions = (Array.isArray(receipt.transactions) ? receipt.transactions : []).map(line => ({
     transactionId: line.transaction_id == null ? null : String(line.transaction_id),
