@@ -105,7 +105,7 @@ export async function lookupOfficialAliExpressProduct(productUrl, userCredential
   const productId = extractAliExpressProductId(productUrl);
   const credentials = userCredentials ? { appKey:userCredentials.appKey, appSecret:userCredentials.appSecret, accessToken:userCredentials.accessToken } : null;
   const configured = credentials?.appKey && credentials?.appSecret && credentials?.accessToken;
-  if (!configured) throw new Error("Configure tes identifiants AliExpress dans Connexion API pour consulter un produit.");
+  if (!configured) throw new Error("Autorise ton compte AliExpress dans Fournisseurs pour consulter un produit.");
   // Stop immediately on application or session errors before requesting every market.
   const first = await lookupAliExpressCountry(productId, REFERENCE_COUNTRIES[0], credentials, fetchPage)
     .then(value => ({status:"fulfilled",value}), reason => ({status:"rejected",reason}));

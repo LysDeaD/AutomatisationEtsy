@@ -47,10 +47,12 @@ function supplierDestinationRows(f,shopId=activeShopId){
 }
 function supplierDestinationAlerts(){
   return D.four.flatMap(f=>{
-    const chosen=f.selected||!f.hasSelected&&(!f.bloque||f.bloque==='Non')&&D.four.filter(s=>s.productId===f.productId&&s.shopId===f.shopId&&s.bloque!=='Oui').length===1;
+    const chosen=f.selected||!f.hasSelected&&(!f.bloque||f.bloque==='Non')&&D.four.filter(s=>s.productId===f.productId&&s.bloque!=='Oui').length===1;
     if(!chosen||f.bloque==='Oui')return [];
-    return supplierDestinationRows(f,f.shopId||activeShopId).filter(r=>r.quantities.some(q=>q.quote?.status==='unavailable'))
-      .map(r=>({product:f.produit,supplier:f.nom,country:r.country}));
+    return supplierDestinationRows(f,f.shopId||activeShopId).filter(r=>r.quantities.some(q=>!q.quote||q.quote.status!=='available'))
+      .map(r=>({product:f.produit,supplier:f.nom,country:r.country,
+        status:r.quantities.some(q=>q.quote?.status==='unavailable')?'unavailable':'unknown',
+        quantities:r.quantities.filter(q=>!q.quote||q.quote.status!=='available').map(q=>q.quantity)}));
   });
 }
 function supplierDestinationsPanel(f){
@@ -58,7 +60,7 @@ function supplierDestinationsPanel(f){
   if(!rows.length)return '<p class="note">'+esc(state?.error||'Aucune destination de commande connue pour ce produit. Synchronise les commandes Etsy pour afficher les pays.')+'</p>';
   return (state?.error?'<p class="note" role="alert">'+esc(state.error)+'</p>':'')+'<details class="sp-markets" open><summary>Livraison par pays · commandes Etsy</summary><ul>'+rows.map(r=>{
     const labels=r.quantities.map(({quantity,quote:q})=>{
-      const status=q?.status==='available'?'Disponible · '+eur(q.item_price)+' / unité + '+eur(q.shipping_total)+' de port':q?.status==='unavailable'?'Non desservi':'Tarif inconnu';
+      const status=q?.status==='available'?'Disponible · '+eur(q.item_price)+' / unité + '+eur(q.shipping_total)+' de port':q?.status==='unavailable'?'Non desservi':q?.status==='unknown'?'Prix ou port à vérifier':'Tarif non récupéré';
       return quantity+' unité(s) · '+status;
     }).join(' | ');
     return '<li><span><b>'+esc(destinationName(r.country))+'</b> · '+r.orders+' commande(s)</span><span>'+esc(labels)+'</span></li>';
@@ -117,6 +119,7 @@ V.suppliers=['Fournisseurs',()=>{
   const todo=D.prod.filter(p=>supplierState(p).todo),shown=supplierFilter==='todo'?todo:D.prod;
   const tab=(key,label)=>`<button type="button" class="btn small${supplierFilter===key?' primary':''}" data-sf="${key}" aria-pressed="${supplierFilter===key}">${label}</button>`;
   return `<div class="sp-page"><p class="sp-lead">Pour chaque produit, choisis chez qui l’acheter. Les destinations sont classées selon les commandes Etsy du produit. Les montants par pays sont des estimations AliExpress.</p>
+    <div class="card"><h3>Connexion du compte AliExpress</h3><p id="aliSettingsState" class="note">Vérification de la connexion…</p><p class="note">Les identifiants de l’application sont configurés sur Render. Autorise ici ton compte AliExpress personnel pour récupérer automatiquement les prix et les frais de livraison par pays.</p><p><button class="btn primary" data-a="connectAliExpress" id="aliConnectButton" disabled>Autoriser mon compte AliExpress</button> <button class="btn" data-a="deleteAliSettings">Déconnecter mon compte</button></p></div>
     ${activeShopId?`<p><button class="btn small" type="button" data-sd-refresh ${paused?'disabled':''}>Actualiser les livraisons</button></p>`:''}
     <div class="sp-filters">${tab('all',`Tous les produits (${D.prod.length})`)}${tab('todo',`À régler (${todo.length})`)}</div>
     ${shown.map(supplierProduct).join('')||`<div class="card note">${D.prod.length?'Rien à régler pour le moment.':'Ajoute d’abord un produit pour pouvoir lui associer un fournisseur.'}</div>`}</div>`;

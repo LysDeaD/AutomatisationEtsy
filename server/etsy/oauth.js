@@ -1,4 +1,4 @@
-import { orderDetailsFromReceipt } from "../order-insights.js";
+import { orderDetailsFromReceipt, receiptPurchaseDate } from "../order-insights.js";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { pool } from "../db/index.js";
 import { logUserAction } from "../audit.js";
@@ -714,9 +714,7 @@ export async function processEtsyWebhook(payload) {
         const db = await pool.connect();
         try {
           await db.query("BEGIN");
-          const timestamp = Number(receipt.create_timestamp);
-          const purchaseDate = receipt.create_timestamp != null && Number.isFinite(timestamp) && timestamp > 0
-            ? new Date(timestamp * 1000).toISOString() : null;
+          const purchaseDate = receiptPurchaseDate(receipt);
           const saved = await db.query(
             "UPDATE orders SET etsy_order_details=$1::jsonb,purchase_date=COALESCE($2,purchase_date),sale_amount=$3,updated_at=NOW() WHERE shop_id=$4 AND external_order_id=$5 RETURNING id",
             [JSON.stringify(orderDetailsFromReceipt(receipt)), purchaseDate, listingPrice(receipt.grandtotal), shopId, receiptMatch[1]]
@@ -1003,10 +1001,7 @@ export async function syncShopReceipts(shopId) {
       const status = receiptStatus(receipt, deliveredReceiptIds.has(String(receiptId)));
       const customer = String(receipt.name || "Client Etsy").slice(0, 160);
       const total = listingPrice(receipt.grandtotal);
-      const timestamp = Number(receipt.create_timestamp);
-      const purchaseDate = receipt.create_timestamp != null && Number.isFinite(timestamp)
-        ? new Date(timestamp * 1000).toISOString()
-        : null;
+      const purchaseDate = receiptPurchaseDate(receipt);
       const savedOrder = await client.query(
         `INSERT INTO orders (shop_id, external_order_id, customer_label, status, sale_amount, purchase_date, progress_bucket, etsy_order_details)
          VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $4='cancelled' THEN 'problems' ELSE 'new' END, $7::jsonb)
